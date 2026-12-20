@@ -473,7 +473,7 @@ restore_once() {
   dry "$VC" recovery-probe --ecid "$ECID" --timeout 180 || { "$T/dfu-diagnose.sh" "$VM/.runs-dfu"; return 1; }
   # restore-wait.sh: the tool can wait forever for the device to come back after a finished
   # restore (issue #19); the log is $VM/.runs-dfu/restore.log.
-  dry env VPHONE_RESTORE_TIMEOUT_SCALE=10 SHOW=1 SERIAL="$VM/.runs-dfu/serial.log" "$T/restore-wait.sh" "$VM/.runs-dfu/restore.log" \
+  dry env VPHONE_RESTORE_TIMEOUT_SCALE="${VPHONE_RESTORE_TIMEOUT_SCALE:-10}" SHOW=1 SERIAL="$VM/.runs-dfu/serial.log" "$T/restore-wait.sh" "$VM/.runs-dfu/restore.log" \
     "$VC" restore -l "$VSETUP_DEVICES" "$NAME" --ecid "$ECID" -v || return 1
   dry "$T/dfu-stop.sh" "$VM"     # this VM's QEMU only, matched by its Disk.img
 }
@@ -537,16 +537,24 @@ do_cfw() {
   # --boot-ramdisk ends by waiting for restore mode, which the SSH ramdisk never enters: it runs
   # in the background under a time limit, and the step goes on once SSH answers.
   if [ "$DRY" = 1 ]; then
-    dry env VPHONE_RESTORE_TIMEOUT_SCALE=10 VPHONE_RESTORE_BOOT_ARGS_EXTRA=serial=3 \
+    dry env VPHONE_RESTORE_TIMEOUT_SCALE="${VPHONE_RESTORE_TIMEOUT_SCALE:-10}" VPHONE_RESTORE_BOOT_ARGS_EXTRA=serial=3 \
         "$VC" restore -l "$VSETUP_DEVICES" "$NAME" --ecid "$ECID" --boot-ramdisk -v
   else
-    timeout 1800 env VPHONE_RESTORE_TIMEOUT_SCALE=10 VPHONE_RESTORE_BOOT_ARGS_EXTRA=serial=3 \
+    timeout 1800 env VPHONE_RESTORE_TIMEOUT_SCALE="${VPHONE_RESTORE_TIMEOUT_SCALE:-10}" VPHONE_RESTORE_BOOT_ARGS_EXTRA=serial=3 \
       "$VC" restore -l "$VSETUP_DEVICES" "$NAME" --ecid "$ECID" --boot-ramdisk -v \
       > "$VM/.runs-sshrd/boot-ramdisk.log" 2>&1 &
-    log "  waiting for the SSH ramdisk (log: $VM/.runs-sshrd/boot-ramdisk.log)"
+    local boot_pid=$! bootlog=$VM/.runs-sshrd/boot-ramdisk.log
+    log "  waiting for the SSH ramdisk (log: $bootlog)"
     local tries=0 sshlog=$VM/.runs-sshrd/ssh-wait.log
     until timeout 60 "$T/ssh-ramdisk.sh" id > "$sshlog" 2>&1; do
       tries=$((tries + 1))
+      # Issue 56: when sending the ramdisk fails, nothing will answer; say so now instead of after
+      # 30 min. Only upload errors count: in a good run the command can also end with an error
+      # once the ramdisk is up, because it then waits for restore mode, which never comes.
+      if ! kill -0 "$boot_pid" 2>/dev/null && grep -qE 'Unable to (send|upload)' "$bootlog"; then
+        tail -n 15 "$bootlog" >&2
+        die "sending the SSH ramdisk to the phone failed (see above; log: $bootlog)"
+      fi
       # Every 5 min, say where it is: the ramdisk normally answers within ~10 min.
       if [ $((tries % 10)) = 0 ] || [ "$tries" -ge 60 ]; then sshrd_status "$sshlog"; fi
       [ "$tries" -lt 60 ] || die "the SSH ramdisk did not answer in 30 min (see above and docs/TROUBLESHOOTING.md)"
