@@ -11,6 +11,26 @@
   Checked with a booted iPhone 16 on 2026-12-20: the Home Screen drew inside the frame. The
   compact title bar, the drop-down menu, and the frame fit after that menu change have not yet
   been verified.
+- The iPhone 16 frame window can be resized by dragging its edges, as the classic window can.
+  Focusing it no longer raises the phone above the frame, which flashed square screen corners.
+  Checked on 2026-12-20 with a booted iPhone 16: dragging the right frame edge changed the
+  window from 498×1140 to 428×980 and the frame followed; a second drag enlarged it again.
+  Clicks on the screen still reached iOS. A 5-second recording of focusing and unfocusing the
+  Home Screen showed rounded corners throughout. Dragging the top edge of the title bar changed
+  the window from 476×1090 to 458×1048. Classic-window resize, rotation, and the other frame
+  colors were not rechecked.
+
+### Changed
+
+- The iPhone 16 title bar centers the phone name and shows the iOS version on the left, on the
+  same line, with equal space above and below. The menu button no longer keeps a border after it
+  loses focus.
+  Checked on 2026-12-20 with a booted iPhone 16: the title bar showed iOS 27.0.1 on the left and
+  iPhone 16 in the center; the menu button opened Phone, View and Help; after a click on the
+  desktop the menu button had no border lines. Menu items were not clicked.
+- The "Version X is available" link sits in the center of the status bar.
+  Checked on 2026-12-20 with a booted iPhone 16: while the status bar said
+  "iOS is starting (about a minute)", the link sat between that text and the zoom value.
 
 ## 0.5.51 — 2026-12-20
 

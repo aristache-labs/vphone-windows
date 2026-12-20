@@ -750,10 +750,19 @@ public struct RECT { public int L, T, R, B; }
 
     $state.Spring = $true; $state.TextAlign = 'MiddleLeft'
     $zoom = New-Object Windows.Forms.ToolStripStatusLabel
+    $newsPadL = New-Object Windows.Forms.ToolStripStatusLabel
+    $newsPadR = New-Object Windows.Forms.ToolStripStatusLabel
+    $newsPadL.Spring = $true; $newsPadR.Spring = $true
+    $newsPadL.Visible = $false; $newsPadR.Visible = $false
     $news = New-Object Windows.Forms.ToolStripStatusLabel
-    $news.IsLink = $true; $news.Visible = $false
+    $news.IsLink = $true; $news.Visible = $false; $news.TextAlign = 'MiddleCenter'
     $news.Add_Click({ Start-Process 'https://github.com/atomsprout/vphone-windows/releases/latest' })
-    [void]$bar.Items.Add($state); [void]$bar.Items.Add($news); [void]$bar.Items.Add($zoom)
+    [void]$bar.Items.Add($state); [void]$bar.Items.Add($newsPadL); [void]$bar.Items.Add($news); [void]$bar.Items.Add($newsPadR); [void]$bar.Items.Add($zoom)
+    $showNews = {
+        $state.Spring = $false
+        $newsPadL.Visible = $true; $newsPadR.Visible = $true
+        $news.Visible = $true
+    }.GetNewClosure()
 
     # New-version check: one request to GitHub's public release list when the window opens (and
     # when asked from the Help menu). It sends nothing but the request itself. The answer is
@@ -782,7 +791,7 @@ public struct RECT { public int L, T, R, B; }
         }
         $newer = $false
         try { $newer = $latest -and $version -and ([version]$latest -gt [version]$version) } catch {}
-        if ($newer) { $news.Text = "Version $latest is available"; $news.Visible = $true }
+        if ($newer) { $news.Text = "Version $latest is available"; & $showNews }
         if ($st.asked) {
             $text = if ($newer) { "Version $latest is available. You have $version.`n`nOpen the download page?" }
                     elseif ($latest) { "You have the latest version ($version)." }
@@ -803,26 +812,32 @@ public struct RECT { public int L, T, R, B; }
     $heading = New-Object Windows.Forms.Label
     $heading.Text = 'iPhone 16'; $heading.ForeColor = [Drawing.Color]::White
     $heading.Font = New-Object Drawing.Font('Segoe UI', [single](14 * $dpiScale), [Drawing.FontStyle]::Regular, [Drawing.GraphicsUnit]::Pixel)
-    $heading.AutoSize = $true; $heading.Location = New-Object Drawing.Point([int](14 * $dpiScale), [int](11 * $dpiScale))
+    $heading.AutoSize = $true
     $subheading = New-Object Windows.Forms.Label
     $subheading.Text = $(if ($info -and $info.Ios) { 'iOS ' + $info.Ios } else { 'iPhone 16' })
     $subheading.ForeColor = [Drawing.Color]::FromArgb(145, 145, 145)
     $subheading.Font = New-Object Drawing.Font('Segoe UI', [single](11 * $dpiScale), [Drawing.FontStyle]::Regular, [Drawing.GraphicsUnit]::Pixel)
     $subheading.AutoSize = $true
-    $subheading.Location = New-Object Drawing.Point([int](78 * $dpiScale), [int](13 * $dpiScale))
-    $menuButton = New-Object Windows.Forms.Button
+    # A Label, not a Button: a Button keeps a rectangular border after it loses focus, and the
+    # rounded region then leaves that border as lines on the four sides of the icon.
+    $menuButton = New-Object Windows.Forms.Label
     $menuButton.Text = [char]0x2630; $menuButton.Font = New-Object Drawing.Font('Segoe UI', [single](16 * $dpiScale), [Drawing.FontStyle]::Regular, [Drawing.GraphicsUnit]::Pixel)
-    $menuButton.FlatStyle = 'Flat'; $menuButton.FlatAppearance.BorderSize = 0
+    $menuButton.TextAlign = 'MiddleCenter'
     $menuButton.BackColor = [Drawing.Color]::FromArgb(44, 44, 44); $menuButton.ForeColor = [Drawing.Color]::White
     $menuButton.Size = New-Object Drawing.Size([int](28 * $dpiScale), [int](28 * $dpiScale))
     $menuButton.Anchor = 'Top,Right'
-    $menuButton.Location = New-Object Drawing.Point(0, [int](6 * $dpiScale))
-    $header.Add_Resize({
+    $menuButton.Cursor = [Windows.Forms.Cursors]::Hand
+    $layoutHeader = {
         $menuButton.Left = $header.ClientSize.Width - $menuButton.Width - [int](8 * $dpiScale)
-        $subheading.Left = $heading.Right + [int](8 * $dpiScale)
+        $menuButton.Top = [int](($header.ClientSize.Height - $menuButton.Height) / 2)
+        $heading.Left = [int](($header.ClientSize.Width - $heading.Width) / 2)
+        $heading.Top = [int](($header.ClientSize.Height - $heading.Height) / 2)
+        $subheading.Left = [int](14 * $dpiScale)
+        $subheading.Top = [int](($header.ClientSize.Height - $subheading.Height) / 2)
         [VPhone.PhoneFrame]::Round($menuButton, [int](8 * $dpiScale))
         [VPhone.PhoneFrame]::Round($header, [int](18 * $dpiScale))
-    }.GetNewClosure())
+    }.GetNewClosure()
+    $header.Add_Resize({ & $layoutHeader }.GetNewClosure())
     $drag = {
         param($sender, $e)
         if ($e.Button -eq [Windows.Forms.MouseButtons]::Left) {
@@ -830,13 +845,57 @@ public struct RECT { public int L, T, R, B; }
             [void][VPhone.Win]::SendMessage($f.Handle, 0xA1, [IntPtr]2, [IntPtr]::Zero)
         }
     }.GetNewClosure()
-    $header.Add_MouseDown($drag); $heading.Add_MouseDown($drag); $subheading.Add_MouseDown($drag)
+    $st.edge = 0
+    $edgeAt = {
+        param($screenPt)
+        $g = [int][math]::Max(8, [math]::Round(10 * $dpiScale))
+        return [VPhone.PhoneFrame]::EdgeAt($f.ClientRectangle, $f.PointToClient($screenPt), $g)
+    }.GetNewClosure()
+    $beginEdge = {
+        param($sender, $e)
+        if (-not $st.framed -or $e.Button -ne [Windows.Forms.MouseButtons]::Left) { return $false }
+        $edge = & $edgeAt ([Windows.Forms.Control]::MousePosition)
+        if ($edge -eq 0) { return $false }
+        $st.edge = $edge; $st.edgeStart = $f.Bounds; $st.edgeMouse = [Windows.Forms.Control]::MousePosition
+        $sender.Capture = $true
+        return $true
+    }.GetNewClosure()
+    $moveEdge = {
+        param($sender, $e)
+        if ($st.edge -ne 0) {
+            [VPhone.PhoneFrame]::ResizeFromDrag($f, [int]$st.edge, $st.edgeStart, $st.edgeMouse, [Windows.Forms.Control]::MousePosition)
+            return
+        }
+        if ($st.framed) { $sender.Cursor = [VPhone.PhoneFrame]::CursorFor((& $edgeAt ([Windows.Forms.Control]::MousePosition))) }
+    }.GetNewClosure()
+    $endEdge = {
+        param($sender, $e)
+        if ($st.edge -eq 0) { return }
+        $st.edge = 0; $sender.Capture = $false
+        $sender.Cursor = [VPhone.PhoneFrame]::CursorFor((& $edgeAt ([Windows.Forms.Control]::MousePosition)))
+    }.GetNewClosure()
+    $headerDrag = {
+        param($sender, $e)
+        if (& $beginEdge $sender $e) { return }
+        & $drag $sender $e
+    }.GetNewClosure()
+    foreach ($ctl in @($header, $heading, $subheading)) {
+        $ctl.Add_MouseDown($headerDrag); $ctl.Add_MouseMove($moveEdge); $ctl.Add_MouseUp($endEdge)
+    }
     [void]$header.Controls.Add($heading); [void]$header.Controls.Add($subheading); [void]$header.Controls.Add($menuButton)
+    & $layoutHeader
     $topGap = New-Object Windows.Forms.Panel; $topGap.Dock = 'Top'; $topGap.Height = [int](8 * $dpiScale)
     $bottomGap = New-Object Windows.Forms.Panel; $bottomGap.Dock = 'Bottom'; $bottomGap.Height = [int](8 * $dpiScale)
     $footer = New-Object Windows.Forms.Panel; $footer.Dock = 'Bottom'; $footer.Height = [int](48 * $dpiScale); $footer.BackColor = $dark
     $footer.Padding = New-Object Windows.Forms.Padding([int](12 * $dpiScale), [int](6 * $dpiScale), [int](12 * $dpiScale), [int](6 * $dpiScale))
     $footer.Add_Resize({ [VPhone.PhoneFrame]::Round($footer, [int](24 * $dpiScale)) }.GetNewClosure())
+    $footerEdge = {
+        param($sender, $e)
+        [void](& $beginEdge $sender $e)
+    }.GetNewClosure()
+    foreach ($ctl in @($footer, $bar)) {
+        $ctl.Add_MouseDown($footerEdge); $ctl.Add_MouseMove($moveEdge); $ctl.Add_MouseUp($endEdge)
+    }
     $f.Controls.Add($view); $f.Controls.Add($bottomGap); $f.Controls.Add($footer); $f.Controls.Add($topGap); $f.Controls.Add($header); $f.Controls.Add($bar); $f.Controls.Add($menu)
     $showFrameChrome = {
         $f.SuspendLayout()
@@ -1533,7 +1592,9 @@ public struct RECT { public int L, T, R, B; }
                 $y = $bounds.Y + [int][math]::Round($bounds.Height * $r[1] / $r[5])
                 $w = [int][math]::Round($bounds.Width * $r[2] / $r[4])
                 $h = [int][math]::Round($bounds.Height * $r[3] / $r[5])
-                [void][VPhone.Win]::SetWindowPos($st.phone, [IntPtr]::Zero, $x, $y, $w, $h, 0x4010)
+                # Keep QEMU below the frame: raising it first flashes square screen corners.
+                $under = if ($frame -and $frame.IsHandleCreated) { $frame.Handle } else { [IntPtr]::Zero }
+                [void][VPhone.Win]::SetWindowPos($st.phone, $under, $x, $y, $w, $h, 0x4010)
                 if ($st.regionSize -ne "$w,$h") {
                     $corner = [int][math]::Max(8, [math]::Round([math]::Min($w, $h) * 0.13))
                     $region = [VPhone.Win]::CreateRoundRectRgn(0, 0, $w + 1, $h + 1, $corner, $corner)
@@ -1593,12 +1654,15 @@ public struct RECT { public int L, T, R, B; }
             $st.framed = $true; & $showFrameChrome
             if ($st.adopt) { $st.adopt.Interval = 100 }
             & $setScale $scale; & $syncFrameMenu; $f.MainMenuStrip = $frameMenu
-            & $place; & $saveWindow; & $refreshFrameMenu
+            & $place
+            if ($st.order) { $st.order.Frame = $frame.Handle; $st.order.Restack() }
+            & $saveWindow; & $refreshFrameMenu
         }.GetNewClosure())
         $classicMode.Add_Click({
             if (-not $st.framed) { return }
             $r = & $frameRect; $scale = $view.ClientSize.Height * $r[3] / ([double]$r[5] * $st.native[1])
             $st.framed = $false; $frame.Hide(); $framePopup.Close(); & $showFrameChrome
+            if ($st.order) { $st.order.Frame = [IntPtr]::Zero }
             if ($st.adopt) { $st.adopt.Interval = 1000 }
             & $setScale $scale; & $syncFrameMenu; $f.MainMenuStrip = $menu
             & $place; & $saveWindow; & $refreshFrameMenu
@@ -1607,7 +1671,7 @@ public struct RECT { public int L, T, R, B; }
             $entry = New-Object Windows.Forms.ToolStripMenuItem($name); $entry.Tag = $name
             $entry.Add_Click({
                 $st.color = [string]$this.Tag
-                if ($st.framed) { & $place }
+                if ($st.framed) { & $place; if ($st.order) { $st.order.Frame = $frame.Handle; $st.order.Restack() } }
                 & $saveWindow; & $refreshFrameMenu
             }.GetNewClosure())
             [void]$colors.DropDownItems.Add($entry)
@@ -1693,11 +1757,19 @@ public struct RECT { public int L, T, R, B; }
         }
     }.GetNewClosure())
     $view.Add_Resize($place)
+    $f.Add_Resize($place)
     $f.Add_Move($place)
+    # Edge drag can finish before the view has its new size, which leaves the frame hit map stale.
+    $frameSync = New-Object Windows.Forms.Timer
+    $frameSync.Interval = 30
+    $frameSync.Add_Tick({ $frameSync.Stop(); if ($st.framed) { & $place } }.GetNewClosure())
+    $f.Add_Resize({ $frameSync.Stop(); $frameSync.Start() }.GetNewClosure())
+    if ($frame) { $frame.add_EdgeResize({ $frameSync.Stop(); $frameSync.Start() }.GetNewClosure()) }
     # After a drag, bring the width back to the picture's shape so there are no black bars.
     $f.Add_ResizeEnd({
         if ($f.WindowState -ne 'Normal' -or $view.ClientSize.Height -le 0) { return }
-        & $setScale ($view.ClientSize.Height / [double]$st.native[1])
+        $factor = if ($st.framed) { $r = & $frameRect; $r[3] / [double]$r[5] } else { 1.0 }
+        & $setScale ($view.ClientSize.Height * $factor / [double]$st.native[1])
     }.GetNewClosure())
 
     # Closing the window turns the phone off properly, then the window goes when QEMU has gone.
@@ -1889,12 +1961,12 @@ public struct RECT { public int L, T, R, B; }
     $adopt.Add_Tick({
         if ($st.phone -ne [IntPtr]::Zero) {
             if (-not [VPhone.Win]::IsWindow($st.phone)) { $st.phone = [IntPtr]::Zero; $st.regionSize = $null; if ($frame) { $frame.Hide() }; $adopt.Interval = 100 }
-            elseif ($st.framed -and $f.WindowState -ne 'Minimized') {
+            elseif ($st.framed -and $f.WindowState -ne 'Minimized' -and $st.order) {
                 $fg = [VPhone.Win]::GetForegroundWindow()
-                if ($fg -eq $st.phone -or $fg -eq $f.Handle) {
-                    # Raise without moving or resizing: a full place on focus flashes the frame corners.
-                    [void][VPhone.Win]::SetWindowPos($st.phone, [IntPtr]::Zero, 0, 0, 0, 0, 0x13)
-                    if ($frame -and $frame.Visible) { [void][VPhone.Win]::SetWindowPos($frame.Handle, [IntPtr]::Zero, 0, 0, 0, 0, 0x13) }
+                if ($fg -eq $st.phone -or $fg -eq $f.Handle -or ($frame -and $fg -eq $frame.Handle)) {
+                    $st.order.Phone = $st.phone
+                    if ($frame -and $frame.Visible) { $st.order.Frame = $frame.Handle }
+                    $st.order.Restack()
                 }
             }
             return
@@ -1917,6 +1989,7 @@ public struct RECT { public int L, T, R, B; }
         [void][VPhone.Win]::SetWindowLongPtr($h, -20, [IntPtr]($ex -band (-bnot 0x00040000L)))
         [void][VPhone.Win]::SetWindowLongPtr($h, -8, $f.Handle)
         $st.phone = $h
+        if ($st.order) { $st.order.Phone = $h; if ($frame) { $st.order.Frame = $frame.Handle } }
         $r = $view.RectangleToScreen($view.ClientRectangle)
         # 0x4074: as above, plus "the frame changed" and "show".
         [void][VPhone.Win]::SetWindowPos($h, [IntPtr]::Zero, $r.X, $r.Y, $r.Width, $r.Height, 0x4074)
@@ -1929,6 +2002,13 @@ public struct RECT { public int L, T, R, B; }
     # This process is started hidden, and Windows applies "hidden" to the first show of a normal
     # window. Let that first show be used up, then show the window for real.
     $f.Show()
+    if ($frame) {
+        $st.order = New-Object VPhone.FrameOrder
+        $st.order.Shell = $f.Handle
+        $st.order.Frame = $frame.Handle
+        $st.order.Start()
+        $f.Add_FormClosed({ if ($st.order) { $st.order.Dispose() } }.GetNewClosure())
+    }
     [void][VPhone.Win]::ShowWindowAsync($f.Handle, 5)
     if ($icons.Count) {
         [void][VPhone.Win]::SendMessage($f.Handle, 0x80, [IntPtr]1, $icons[0].Handle)
