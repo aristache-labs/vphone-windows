@@ -8,7 +8,7 @@ foreach ($name in 'vphone.ps1', 'vphone-ctl.ps1', 'package.ps1') {
     if ($errors.Count) { throw ($errors | Out-String) }
     "$name parsed"
 }
-Add-Type -Path (Join-Path $root 'vphone-window-control.cs')
+Add-Type -Path (Join-Path $root 'vphone-window-control.cs') -ReferencedAssemblies System.Windows.Forms, System.Drawing
 function Wait-Reply($Client, [string]$Expected) {
     $limit = [Diagnostics.Stopwatch]::StartNew(); $line = $null
     while ($limit.ElapsedMilliseconds -lt 5000) {

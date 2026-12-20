@@ -16,7 +16,7 @@ function Handler([string]$Object, [string]$Event) {
     if (-not $node) { throw "Missing handler $Object $Event" }
     $node.Arguments[0].Expression.ScriptBlock.EndBlock.Extent.Text
 }
-$st = @{ phone = [IntPtr]1; native = @(860, 1864); rotation = 0; windowConnected = $true; profiles = @(); profile = $null }
+$st = @{ phone = [IntPtr]1; native = @(860, 1864); rotation = 0; windowConnected = $true; profiles = @(); profile = $null; framed = $false }
 $st.requests = New-Object 'Collections.Generic.Queue[object]'
 $st.control = New-Object PSObject -Property @{ Replies = (New-Object 'Collections.Concurrent.ConcurrentQueue[string]'); Sent = (New-Object Collections.ArrayList) }
 $st.control | Add-Member ScriptMethod Send { param($line) [void]$this.Sent.Add($line); return $true }
@@ -39,7 +39,7 @@ try {
     if ($st.profiles.Count -ne 2) { throw 'Examples not discovered' }
     $st.profiles[0].PerformClick()
     if ($st.requests.Count -ne 1 -or $st.control.Sent[0] -notlike 'keymap *') { throw 'Profile click closure failed' }
-    Invoke-Expression (Assignment 'chrome'); Invoke-Expression (Assignment 'setScale'); Invoke-Expression (Assignment 'place')
+    Invoke-Expression (Assignment 'chrome'); Invoke-Expression (Assignment 'frameRect'); Invoke-Expression (Assignment 'setScale'); Invoke-Expression (Assignment 'place')
     & $setScale 0.3; $f.PerformLayout()
     $scale = $view.ClientSize.Height / [double]$st.native[1]
     $tick = [scriptblock]::Create((Handler 'controlTimer' 'Add_Tick')).GetNewClosure()
