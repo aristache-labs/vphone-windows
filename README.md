@@ -18,7 +18,7 @@ rendered by the host GPU.
   <sub>iPhone 16 (top) and iPhone Duo, folded and unfolded (bottom). <a href="https://atomsprout.com/vphone-windows/">More on the site</a>.</sub>
 </p>
 
-> **Status: 0.5.51 (2026-12-20), early proof of feasibility.** It boots and is usable on one machine. There is
+> **Status: 0.5.52 (2026-12-20), early proof of feasibility.** It boots and is usable on one machine. There is
 > an installer for the emulator, but you still make the phone image yourself. It is not fast and
 > has had only a few hours of testing. See [What works](#what-works) and
 > [Known limits](#known-limits) before expecting anything.
@@ -506,8 +506,10 @@ The plan, with what is realistic and the open tasks for each version, is in
 - **0.5.51, done:** **Phone > Use this PC's location** sets the phone's position from Windows
   when clicked (issue 57), and `VPHONE_RESTORE_TIMEOUT_SCALE` lets a slow PC wait longer in the
   maker's graphics-driver step (issue 58).
-- **Next** (planned 2026-12-20; details in the roadmap): 0.5.52 a new WSL tools
-  archive for the iPhone Duo creation faults in issues 56 and 58; 0.5.53 Flutter apps that draw
+- **0.5.52, done:** a new WSL tools archive. Making a phone stops at once when sending the SSH
+  ramdisk fails (issue 56), and every restore takes `VPHONE_RESTORE_TIMEOUT_SCALE` (issue 58).
+  An iPhone Duo with iOS 27.1 was made with it from nothing on the test PC.
+- **Next** (planned 2026-12-20; details in the roadmap): 0.5.53 Flutter apps that draw
   some shapes black; 0.5.54 a table of free games played ten to fifteen minutes each; 0.5.55 a
   window shaped like the phone.
 

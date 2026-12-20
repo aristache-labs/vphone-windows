@@ -32,6 +32,37 @@
   Checked on 2026-12-20 with a booted iPhone 16: while the status bar said
   "iOS is starting (about a minute)", the link sat between that text and the zoom value.
 
+## 0.5.52 — 2026-12-20
+
+### Fixed
+
+- A new WSL tools archive, the first since 0.5.36, with two fixes for making a phone. When sending
+  the SSH ramdisk to the phone fails ("Unable to send RestoreRamDisk component: Unable to upload
+  data to device"), the creation now stops at once with the end of that log, instead of waiting
+  30 minutes for SSH (issue 56). Every restore in the creation now takes
+  `VPHONE_RESTORE_TIMEOUT_SCALE`, not only the step that gets the graphics driver (issue 58).
+  The maker fetches the archive by itself. `vphone-linux/setup/test/sshrd-upload-fail.sh` runs the
+  changed wait against a failed upload, an upload still running, and another error with the
+  ramdisk up. The archive's QEMU is built from the same pins as the Windows emulator; the APFS
+  modules for the four kernels other than the build's own are 0.5.36's, from the same APFS
+  source.
+
+### Checked
+
+- An iPhone Duo (iOS 27.1) made from nothing with the new archive by the maker on the NVIDIA test
+  PC, 2026-12-20, with `VPHONE_RESTORE_TIMEOUT_SCALE=12` and the firmware already downloaded: 1 h
+  22 min for the WSL part, including the gpu-driver step, which was made to run by setting the
+  driver extracted before aside (it took 6 min; the driver it got was the same, file for file).
+  The maker's log said the restore tools wait 12 times as long. `tools/smoke.py` on the new phone
+  with the release emulator: PASS. The first start reached the home screen after 776 s; Settings,
+  Safari and Maps opened; iOS shut down from inside in 13 s; no crash or refused line. The
+  failed ramdisk upload of issue 56 does not happen on this PC, so the new stop was run only
+  with the test script.
+- The installed 0.5.52, `tools/smoke.py` on an iPhone 16 (iOS 27.0.1) on the same PC: PASS. iOS
+  answered after 94 s; Settings, Safari and Maps opened; iOS shut down from inside in 11 s; no
+  crash or refused line. The emulator and graphics library are built from the same sources as
+  0.5.43.
+
 ## 0.5.51 — 2026-12-20
 
 ### Added

@@ -227,6 +227,15 @@ ramdisk never showed its USB device. The log shows `waiting for the next stage's
 and run the maker again with the same choices: it prepares and patches the firmware again without
 that key and installs iOS again. The firmware already downloaded is reused.
 
+## The maker stops with "sending the SSH ramdisk to the phone failed"
+
+The restore tools could not send the SSH ramdisk to the phone; the lines above the message show
+the tools' own error, such as `Unable to send RestoreRamDisk component: Unable to upload data to
+device` (issue 56). Before 0.5.52 the creation then waited 30 minutes for an SSH ramdisk that
+never started. Continue the creation into the same folder. If it stops there again, report it with
+the file the creation window names and, from the build environment,
+`.runs-sshrd/boot-ramdisk.log` in the phone's folder there.
+
 ## The maker cannot create vphone-make
 
 Update WSL with `wsl --update`; it must support `--name`. If WSL is missing, run
@@ -249,7 +258,7 @@ If it still stops there, report it at [github.com/atomsprout/vphone-windows/issu
 
 This is a different stop from the one above: the phone left DFU mode but did not come back in
 recovery mode within the wait, 100 seconds by default. On a slow or old processor the emulated
-start of iBSS can take longer than that (issue 58; not confirmed yet). From 0.5.51 the wait can be made longer. Close vphone-windows, open PowerShell, and set the wait:
+start of iBSS can take longer than that (issue 58; not confirmed yet). From 0.5.51 the wait can be made longer in the part that gets the graphics driver, and from 0.5.52 in every restore of the creation. Close vphone-windows, open PowerShell, and set the wait:
 
 ```powershell
 $env:VPHONE_RESTORE_TIMEOUT_SCALE = '40'

@@ -342,8 +342,8 @@ From a source checkout:
 
 `VPHONE_RESTORE_TIMEOUT_SCALE=N` in the environment (a whole number from 1 to 100; from 0.5.51) makes the part that gets the graphics driver wait N times as long as a real
 device needs for the phone to come back at each boot stage, instead of 10 times. It is for slow
-PCs where that part stops with "Device did not reconnect in DFU or recovery mode". The other
-restores in the creation keep 10 until the next WSL tools archive.
+PCs where that part stops with "Device did not reconnect in DFU or recovery mode". From 0.5.52,
+with its WSL tools archive, every other restore in the creation waits as long too.
 
 The prebuilt path requires Ubuntu 26.04 x86-64. Other supported environments
 compile tools. See [Make a phone folder](guide/phone-folder.md) for disk space,
