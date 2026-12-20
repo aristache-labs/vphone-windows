@@ -8,20 +8,30 @@ public static class ThreadName {
   [DllImport("kernel32.dll")] static extern IntPtr OpenThread(int access, bool inherit, int id);
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
   [DllImport("kernel32.dll")] static extern int GetThreadDescription(IntPtr h, out IntPtr text);
+  [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr h);
   public static string Of(int id) {
     IntPtr h = OpenThread(0x0800, false, id); if (h == IntPtr.Zero) return "";
-    IntPtr p; string s = "";
-    if (GetThreadDescription(h, out p) >= 0 && p != IntPtr.Zero) s = Marshal.PtrToStringUni(p);
-    CloseHandle(h); return s;
+    IntPtr p = IntPtr.Zero; string s = "";
+    try {
+      if (GetThreadDescription(h, out p) >= 0 && p != IntPtr.Zero) s = Marshal.PtrToStringUni(p);
+    } finally {
+      if (p != IntPtr.Zero) LocalFree(p);
+      CloseHandle(h);
+    }
+    return s;
   }
 }
 '@
 $q = Get-Process qemu-system-aarch64 -ErrorAction Stop
+$qpid = $q.Id; $q.Dispose()
 function Snap {
     $r = @{}
-    foreach ($t in (Get-Process -Id $q.Id).Threads) {
-        $r[$t.Id] = @($t.TotalProcessorTime.TotalMilliseconds, $t.UserProcessorTime.TotalMilliseconds)
-    }
+    $proc = Get-Process -Id $qpid
+    try {
+        foreach ($t in $proc.Threads) {
+            $r[$t.Id] = @($t.TotalProcessorTime.TotalMilliseconds, $t.UserProcessorTime.TotalMilliseconds)
+        }
+    } finally { $proc.Dispose() }
     $r
 }
 $a = Snap; $t0 = Get-Date; Start-Sleep -Seconds $Seconds; $b = Snap

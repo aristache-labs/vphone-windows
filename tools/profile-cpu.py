@@ -51,7 +51,9 @@ class MemoryInfo(C.Structure):
 
 class Symbols:
     def __init__(self, h, tool):
-        self.h, self.modules = h, w.modules(h)
+        self.h = h
+        self.modules = sorted(w.modules(h), key=lambda m: m[0])
+        self.mod_bases = [m[0] for m in self.modules]
         self.pages, self.names, self.images = {}, {}, {}
         self.query = w.bind(w.k, "VirtualQueryEx", w.SIZE, w.W.HANDLE, w.PTR, w.PTR, w.SIZE)
         candidate = Path(tool)
@@ -74,8 +76,10 @@ class Symbols:
                      for lo, hi in self.images[path][1]]
 
     def location(self, address):
-        for base, size, path in self.modules:
-            if base <= address < base + size:
+        i = bisect.bisect_right(self.mod_bases, address) - 1
+        if i >= 0:
+            base, size, path = self.modules[i]
+            if address < base + size:
                 return path, address - base
         page = address >> 12
         if page not in self.pages:
@@ -130,18 +134,19 @@ class Symbols:
                             self.names[addr] = os.path.basename(path) + "!" + symbols[i][1]
                 except (OSError, subprocess.SubprocessError) as exc:
                     print("nm: " + str(exc), file=sys.stderr)
-            try:
-                exports = w.exports(path)
-                starts = [x[0] for x in exports]
-                for addr, va in entries:
-                    rva = va - self.images[path][0]
-                    i = bisect.bisect_right(starts, rva) - 1
-                    if i >= 0 and "!" not in self.names[addr]:
-                        # Export extents are unknown; label the displacement explicitly.
-                        start, name = exports[i]
-                        self.names[addr] = f"{os.path.basename(path)}!{name}+0x{rva-start:x} (nearest export)"
-            except (OSError, ValueError):
-                pass
+            if any("!" not in self.names[addr] for addr, _ in entries):
+                try:
+                    exports = w.exports(path)
+                    starts = [x[0] for x in exports]
+                    for addr, va in entries:
+                        rva = va - self.images[path][0]
+                        i = bisect.bisect_right(starts, rva) - 1
+                        if i >= 0 and "!" not in self.names[addr]:
+                            # Export extents are unknown; label the displacement explicitly.
+                            start, name = exports[i]
+                            self.names[addr] = f"{os.path.basename(path)}!{name}+0x{rva-start:x} (nearest export)"
+                except (OSError, ValueError):
+                    pass
 
 
 class Sampler:
@@ -159,7 +164,7 @@ class Sampler:
         self.rp, self.yp = C.byref(self.read), C.byref(self.cycles)
         self.handle = handle
 
-    def sample(self, thread):
+    def sample(self, thread, read_stack=True):
         # All buffers/pointers already exist. No symbolization, I/O, or buffer
         # allocation until ResumeThread. SIGINT is deferred by collect().
         suspended = False
@@ -169,7 +174,7 @@ class Sampler:
                 w.check(False)
             suspended = True
             ok = w.GetThreadContext(thread, self.cp)
-            if ok:
+            if ok and read_stack:
                 w.ReadProcessMemory(self.handle, self.rsp.value, self.sp, 512, self.rp)
             cycle_ok = w.QueryThreadCycleTime(thread, self.yp)
         finally:
@@ -177,7 +182,7 @@ class Sampler:
                 # A failed resume is fatal; never continue sampling a stuck target.
                 w.check(False)
         w.check(ok); w.check(cycle_ok)
-        return self.rip.value, self.cycles.value, tuple(self.stack)[:self.read.value // 8]
+        return self.rip.value, self.cycles.value, tuple(self.stack[:self.read.value // 8]) if read_stack else ()
 
 
 def collect(pid, pattern, seconds, hz, threshold, symbols, stop):
@@ -209,8 +214,10 @@ def collect(pid, pattern, seconds, hz, threshold, symbols, stop):
                 continue
             busy = cycle - previous[tid] > threshold
             previous[tid] = cycle
-            resolver.location(rip)  # Cache private-memory classification while it is still mapped.
-            caller = next((addr for addr in stack if any(lo <= addr < hi for lo, hi in resolver.text)), None)
+            loc_path, loc_rva = resolver.location(rip)  # Cache private-memory classification while it is still mapped.
+            caller = (next((addr for addr in stack if any(lo <= addr < hi for lo, hi in resolver.text)), None)
+                      if resolver.text and loc_rva is not None and "ntdll" in os.path.basename(loc_path).lower()
+                      else None)
             samples.append((tid, rip, busy, caller))
             tick += 1 / hz
             now = time.perf_counter()
@@ -226,15 +233,13 @@ def collect(pid, pattern, seconds, hz, threshold, symbols, stop):
         asleep = re.compile(r"ntdll.*!(Zw|Nt)(Wait|Delay|Remove|SignalAndWait)", re.I)
         samples = [(tid, rip, busy and not asleep.search(resolver.names[rip]), caller)
                    for tid, rip, busy, caller in samples]
-        busy_functions, waiting, groups, per_thread = Counter(), Counter(), Counter(), {}
-        for tid, name, _ in threads:
-            selected = [s for s in samples if s[0] == tid]
-            busy_n = sum(s[2] for s in selected)
-            per_thread[str(tid)] = dict(name=name, samples=len(selected), busy=busy_n,
-                                       busy_share=busy_n / len(selected) if selected else None)
+        busy_functions, waiting, groups = Counter(), Counter(), Counter()
+        thread_total, thread_busy = Counter(), Counter()
         for tid, rip, busy, caller in samples:
+            thread_total[tid] += 1
             name = resolver.names[rip]
             if busy:
+                thread_busy[tid] += 1
                 busy_functions[name] += 1
                 group = ("translated guest code" if name == "translated guest code" else
                          next(group for group, regex in GROUPS if regex.search(name)))
@@ -244,6 +249,11 @@ def collect(pid, pattern, seconds, hz, threshold, symbols, stop):
                 if "ntdll" in name.lower() and caller:
                     label += " <- possible caller " + resolver.names[caller]
                 waiting[label] += 1
+        per_thread = {
+            str(tid): dict(name=name, samples=thread_total[tid], busy=thread_busy[tid],
+                           busy_share=thread_busy[tid] / thread_total[tid] if thread_total[tid] else None)
+            for tid, name, _ in threads
+        }
         total, busy_n = len(samples), sum(busy_functions.values())
         return dict(pid=pid, seconds=elapsed, requested_hz=hz, achieved_hz=total / elapsed,
                     cycle_threshold=threshold, samples=total, on_cpu_samples=busy_n,

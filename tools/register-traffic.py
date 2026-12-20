@@ -56,53 +56,62 @@ def main():
     ap.add_argument("--seconds", type=float, default=60); ap.add_argument("--hz", type=float, default=1500)
     ap.add_argument("--launch", default=""); ap.add_argument("--out", default="")
     a = ap.parse_args()
-    pid = int(subprocess.run(["powershell", "-NoProfile", "-Command",
-        "(Get-Process qemu-system-aarch64 | Select-Object -First 1).Id"], capture_output=True, text=True).stdout.strip())
+    pids = w.processes()
+    if not pids:
+        sys.exit("QEMU is not running; start the phone first")
+    pid = pids[0]
     h = w.check(w.OpenProcess(0x0400 | 0x0010, False, pid))
-    threads = w.threads(pid, re.compile(r"CPU .*[/]TCG"))
-    sampler = pc.Sampler(h); buf = (C.c_ubyte * 16)(); got = w.SIZE()
+    threads = []
     stop = threading.Event()
-    if a.launch:
-        def work():
-            sys.path.insert(0, str(ROOT / "app")); import vphoned
-            apps = a.launch.split(","); k = 0
-            try: vphoned.rpc("screen.unlock", {}, timeout=10)
-            except Exception: pass
-            while not stop.is_set():
-                app = apps[k % len(apps)]; k += 1
-                try:
-                    vphoned.rpc("apps.terminate", {"bundle_id": app}, timeout=10); stop.wait(.5)
-                    vphoned.rpc("apps.launch", {"bundle_id": app}, timeout=10)
+    try:
+        threads = w.threads(pid, re.compile(r"CPU .*[/]TCG"))
+        sampler = pc.Sampler(h); buf = (C.c_ubyte * 16)(); got = w.SIZE()
+        if a.launch:
+            def work():
+                sys.path.insert(0, str(ROOT / "app")); import vphoned
+                apps = a.launch.split(","); k = 0
+                try: vphoned.rpc("screen.unlock", {}, timeout=10)
                 except Exception: pass
-                stop.wait(6)
-        threading.Thread(target=work, daemon=True).start()
-    prev = {}; samples = []
-    for tid, _, th in threads:
-        c = w.U64(); w.QueryThreadCycleTime(th, C.byref(c)); prev[tid] = c.value
-    end = time.perf_counter() + a.seconds; i = 0; tick = time.perf_counter()
-    while time.perf_counter() < end:
-        tid, _, th = threads[i % len(threads)]; i += 1
-        try: rip, cyc, _ = sampler.sample(th)
-        except OSError: continue
-        busy = cyc - prev[tid] > 100000; prev[tid] = cyc
-        if busy:
-            got.value = 0
-            w.ReadProcessMemory(h, rip, C.byref(buf), 16, C.byref(got))
-            samples.append((rip, bytes(buf[:got.value])))
-        tick += 1 / a.hz; now = time.perf_counter()
-        if tick < now - 1 / a.hz: tick = now
-        if tick > now: time.sleep(tick - now)
-    stop.set()
-    res = pc.Symbols(h, "")
-    kinds = Counter(); stores = Counter(); loads = Counter(); uses = Counter(); jit = 0
-    for rip, b in samples:
-        name = res.location(rip)[0]
-        if name != "translated guest code": kinds["outside translated code"] += 1; continue
-        jit += 1
-        k, d = decode(b)
-        if k == "store": stores[field(d)] += 1
-        elif k == "load": loads[field(d)] += 1
-        elif k == "use": uses[field(d)] += 1
+                while not stop.is_set():
+                    app = apps[k % len(apps)]; k += 1
+                    try:
+                        vphoned.rpc("apps.terminate", {"bundle_id": app}, timeout=10); stop.wait(.5)
+                        vphoned.rpc("apps.launch", {"bundle_id": app}, timeout=10)
+                    except Exception: pass
+                    stop.wait(6)
+            threading.Thread(target=work, daemon=True).start()
+        prev = {}; samples = []
+        for tid, _, th in threads:
+            c = w.U64(); w.QueryThreadCycleTime(th, C.byref(c)); prev[tid] = c.value
+        end = time.perf_counter() + a.seconds; i = 0; tick = time.perf_counter()
+        while time.perf_counter() < end:
+            tid, _, th = threads[i % len(threads)]; i += 1
+            try: rip, cyc, _ = sampler.sample(th, read_stack=False)
+            except OSError: continue
+            busy = cyc - prev[tid] > 100000; prev[tid] = cyc
+            if busy:
+                got.value = 0
+                w.ReadProcessMemory(h, rip, C.byref(buf), 16, C.byref(got))
+                samples.append((rip, bytes(buf[:got.value])))
+            tick += 1 / a.hz; now = time.perf_counter()
+            if tick < now - 1 / a.hz: tick = now
+            if tick > now: time.sleep(tick - now)
+        stop.set()
+        res = pc.Symbols(h, "")
+        kinds = Counter(); stores = Counter(); loads = Counter(); uses = Counter(); jit = 0
+        for rip, b in samples:
+            name = res.location(rip)[0]
+            if name != "translated guest code": kinds["outside translated code"] += 1; continue
+            jit += 1
+            k, d = decode(b)
+            if k == "store": stores[field(d)] += 1
+            elif k == "load": loads[field(d)] += 1
+            elif k == "use": uses[field(d)] += 1
+    finally:
+        stop.set()
+        for _, _, th in threads:
+            w.CloseHandle(th)
+        w.CloseHandle(h)
     out = dict(busy_samples=len(samples), translated=jit, stores=stores.most_common(), loads=loads.most_common(),
                uses=uses.most_common())
     if a.out: Path(a.out).write_text(json.dumps(out, indent=1))

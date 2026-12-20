@@ -17,26 +17,43 @@ Results go to stdout as a Markdown table and to _work/bench/<label>.json.
 The screen is sampled through QEMU's screendump (target 20 samples/s), which itself costs some
 CPU; it is the same in every run, so runs compare with each other.
 """
-import argparse, ctypes, json, os, re, socket, subprocess, sys, threading, time, statistics
-from ctypes import wintypes
+import argparse, ctypes, json, os, re, socket, sys, threading, time, statistics
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "app"))
+import _win as w  # noqa: E402
 import vphoned  # noqa: E402
 
 APPS = ["com.apple.Preferences", "com.apple.mobilesafari", "com.apple.mobilenotes",
         "com.apple.mobilecal", "com.apple.Maps"]
+_PPM_HEADER = re.compile(
+    rb'P6\s+(?:#[^\n]*\n\s*)*(\d+)\s+'
+    rb'(?:#[^\n]*\n\s*)*(\d+)\s+'
+    rb'(?:#[^\n]*\n\s*)*(\d+)(\r\n|\s)'
+)
+_STATS_RE = re.compile(r"reims-vgpu stats: port 0: guest ([0-9.]+)/s")
 
 
 class Qmp:
     def __init__(self, port):
-        self.f = socket.create_connection(("127.0.0.1", port)).makefile("rw")
+        self.s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.s.connect(("127.0.0.1", port))
+        self.f = self.s.makefile("rw")
         self.f.readline()
         self.cmd("qmp_capabilities")
 
+    def close(self):
+        try:
+            self.f.close()
+        finally:
+            self.s.close()
+
     def cmd(self, name, **args):
-        self.f.write(json.dumps({"execute": name, "arguments": args} if args else {"execute": name}) + "\n")
+        self.f.write(json.dumps({"execute": name, "arguments": args} if args else {"execute": name}, separators=(",", ":")) + "\n")
         self.f.flush()
         while True:
             r = json.loads(self.f.readline())
@@ -57,21 +74,22 @@ def screen_sample(q, path):
     with open(path, "rb") as f:
         data = f.read()
     # Tokenize only the header: raster bytes can themselves be whitespace or '#'.
-    header = re.match(rb'P6\s+(?:#[^\n]*\n\s*)*(\d+)\s+'
-                      rb'(?:#[^\n]*\n\s*)*(\d+)\s+'
-                      rb'(?:#[^\n]*\n\s*)*(\d+)(\r\n|\s)', data)
+    header = _PPM_HEADER.match(data, 0, min(len(data), 4096))
     if not header:
         raise ValueError("invalid P6 screendump header")
     width, height, maximum = map(int, header.group(1, 2, 3))
     if maximum != 255 or width <= 0 or height <= 0:
         raise ValueError("expected an 8-bit RGB screendump")
-    pixels = memoryview(data)[header.end():]
+    start = header.end()
+    pixel_len = len(data) - start
     # QEMU pads each row to four bytes when the width asks for it (iPhone Duo: 1398).
-    stride = (width * 3 + 3) & ~3 if len(pixels) == height * ((width * 3 + 3) & ~3) else width * 3
-    if len(pixels) != stride * height:
+    row_bytes = width * 3
+    padded = (row_bytes + 3) & ~3
+    stride = padded if pixel_len == height * padded else row_bytes
+    if pixel_len != stride * height:
         raise ValueError("incomplete RGB screendump")
-    channels = tuple(b''.join(bytes(pixels[y * stride + c:y * stride + width * 3:24])
-                              for y in range(0, height, 8)) for c in range(3))
+    row_starts = range(start, start + stride * height, stride * 8)
+    channels = tuple(b''.join(data[base + c:base + row_bytes:24] for base in row_starts) for c in range(3))
     return width, height, channels
 
 
@@ -81,33 +99,52 @@ def changed_fraction(a, b, tolerance=12):
         return 1.0
     ar, ag, ab = a[2]
     br, bg, bb = b[2]
-    changed = sum(abs(r - rr) > tolerance or abs(g - gg) > tolerance or abs(b - bbb) > tolerance
-                  for r, g, b, rr, gg, bbb in zip(ar, ag, ab, br, bg, bb))
-    return changed / len(ar)
+    if ar == br and ag == bg and ab == bb:
+        return 0.0
+    n = len(ar)
+    lo = -tolerance
+    hi = tolerance
+    changed = 0
+    step = 256
+    mar, mag, mab = memoryview(ar), memoryview(ag), memoryview(ab)
+    mbr, mbg, mbb = memoryview(br), memoryview(bg), memoryview(bb)
+    for i in range(0, n, step):
+        j = i + step
+        sr1, sr2 = mar[i:j], mbr[i:j]
+        sg1, sg2 = mag[i:j], mbg[i:j]
+        sb1, sb2 = mab[i:j], mbb[i:j]
+        if sr1 == sr2 and sg1 == sg2 and sb1 == sb2:
+            continue
+        for r, g, bv, rr, gg, bbb in zip(sr1, sg1, sb1, sr2, sg2, sb2):
+            d = r - rr
+            if d > hi or d < lo:
+                changed += 1
+            else:
+                d = g - gg
+                if d > hi or d < lo:
+                    changed += 1
+                else:
+                    d = bv - bbb
+                    if d > hi or d < lo:
+                        changed += 1
+    return changed / n
 
 
 def qemu_pid():
-    out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq qemu-system-aarch64.exe", "/FO", "CSV", "/NH"],
-                         capture_output=True, text=True).stdout
-    m = re.search(r'"qemu-system-aarch64.exe","(\d+)"', out)
-    if not m:
+    pids = w.processes()
+    if not pids:
         sys.exit("QEMU is not running; start the phone first")
-    return int(m.group(1))
+    return pids[0]
 
 
 def cpu_seconds(pid):
-    k = ctypes.windll.kernel32
-    k.OpenProcess.restype = wintypes.HANDLE
-    h = k.OpenProcess(0x1000, False, pid)
-    if not h:
-        raise ctypes.WinError()
-    t = [wintypes.FILETIME() for _ in range(4)]
+    h = w.check(w.OpenProcess(0x1000, False, pid))
+    times = (w.U64 * 4)()
     try:
-        if not k.GetProcessTimes(wintypes.HANDLE(h), *[ctypes.byref(x) for x in t]):
-            raise ctypes.WinError()
+        w.check(w.GetProcessTimes(h, *(ctypes.byref(times, i * 8) for i in range(4))))
     finally:
-        k.CloseHandle(wintypes.HANDLE(h))
-    return sum(((x.dwHighDateTime << 32) | x.dwLowDateTime) for x in t[2:]) / 1e7
+        w.CloseHandle(h)
+    return (times[2] + times[3]) / 1e7
 
 
 def cores_over(pid, seconds):
@@ -200,8 +237,13 @@ def summary(samples):
 
 def stats_lines(log):
     try:
+        out = []
         with open(log, "r", errors="replace") as f:
-            return [float(m.group(1)) for m in re.finditer(r"reims-vgpu stats: port 0: guest ([0-9.]+)/s", f.read())]
+            for line in f:
+                m = _STATS_RE.search(line)
+                if m:
+                    out.append(float(m.group(1)))
+        return out
     except OSError:
         return []
 
@@ -313,6 +355,8 @@ def main():
         r["scroll_cores"] = round((cpu_seconds(pid) - c0) / (time.time() - t0), 2)
         home()
 
+    if q is not None:
+        q.close()
     with open(os.path.join(out_dir, a.label + ".json"), "w") as f:
         json.dump(r, f, indent=1)
     print(f"\n### {a.label}  ({r['time']}){'  ' + a.note if a.note else ''}\n")
