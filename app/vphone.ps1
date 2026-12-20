@@ -86,7 +86,7 @@ function Get-LastPhone {
 function Get-PhoneConfig([string]$Folder) {
     $ecid = ([string](Get-Content -LiteralPath "$Folder/ecid" -Raw)).Trim()
     if ($ecid -notmatch '^(0[xX])?[0-9a-fA-F]{1,16}$') { throw "$Folder/ecid does not hold an ECID (up to 16 hexadecimal digits): $ecid" }
-    [xml]$plist = Get-Content -LiteralPath "$Folder/config.plist" -Raw
+    [xml]$plist = Get-Content -LiteralPath "$Folder/config.plist"
     $rom = 'AVPBooter.vresearch1.bin'; $seprom = 'AVPSEPBooter.vresearch1.bin'
     $keys = $plist.plist.dict.ChildNodes
     for ($i = 0; $i -lt $keys.Count; $i++) {
@@ -174,21 +174,18 @@ function Show-Phones {
     }
     $fill = {
         param([string]$select)
-        $list.BeginUpdate()
-        try {
-            $list.Items.Clear()
-            foreach ($folder in @(Get-Phones)) {
-                $ok = Test-PhoneFolder $folder
-                $info = if ($ok) { Get-PhoneInfo $folder } else { [pscustomobject]@{ Title = '(not found)'; Ios = '' } }
-                $row = New-Object Windows.Forms.ListViewItem($info.Title)
-                [void]$row.SubItems.Add([string]$info.Ios); [void]$row.SubItems.Add($folder)
-                $row.Tag = @{ folder = $folder; ok = $ok }
-                if (-not $ok) { $row.ForeColor = [Drawing.SystemColors]::GrayText }
-                [void]$list.Items.Add($row)
-                if ($folder -eq $select) { $row.Selected = $true; $row.Focused = $true }
-            }
-            if (-not $list.SelectedItems.Count -and $list.Items.Count) { $list.Items[0].Selected = $true; $list.Items[0].Focused = $true }
-        } finally { $list.EndUpdate() }
+        $list.Items.Clear()
+        foreach ($folder in @(Get-Phones)) {
+            $ok = Test-PhoneFolder $folder
+            $info = if ($ok) { Get-PhoneInfo $folder } else { [pscustomobject]@{ Title = '(not found)'; Ios = '' } }
+            $row = New-Object Windows.Forms.ListViewItem($info.Title)
+            [void]$row.SubItems.Add([string]$info.Ios); [void]$row.SubItems.Add($folder)
+            $row.Tag = @{ folder = $folder; ok = $ok }
+            if (-not $ok) { $row.ForeColor = [Drawing.SystemColors]::GrayText }
+            [void]$list.Items.Add($row)
+            if ($folder -eq $select) { $row.Selected = $true; $row.Focused = $true }
+        }
+        if (-not $list.SelectedItems.Count -and $list.Items.Count) { $list.Items[0].Selected = $true; $list.Items[0].Focused = $true }
         & $buttons
     }
     $added = { param($folder) if ($folder) { Add-Phone $folder; & $fill $folder; $list.Select() } }
@@ -211,12 +208,9 @@ function Show-Phones {
     & $fill (Get-LastPhone)
     $f.Add_Shown({ $f.Activate(); $list.Select() })
     # Started hidden from a shortcut, the first show of a window is swallowed; spend it here.
-    $font = $f.Font; $icon = $f.Icon
-    try {
-        $f.Show(); $f.Hide()
-        [void]$f.ShowDialog()
-        $state.folder
-    } finally { $f.Dispose(); if ($font) { $font.Dispose() }; if ($icon) { $icon.Dispose() } }
+    $f.Show(); $f.Hide()
+    [void]$f.ShowDialog()
+    $state.folder
 }
 # Preset (optional): Device, a model's Id to select; Start, to begin at once when the check of the
 # PC names no problem.
@@ -269,7 +263,7 @@ function Show-MakePhone($Owner, $Preset = $null) {
     $browse.Anchor = 'Top, Right'; $tail.Anchor = 'Top, Bottom, Left, Right'
     $start.Anchor = 'Bottom, Right'; $cancel.Anchor = 'Bottom, Right'
     $f.MinimumSize = $f.Size
-    $job = @{ process = $null; folder = $null; log = $null; cancel = $false; killer = $null; read = [long]0; rest = ''; made = @{}; status = ''; view = 'steps'; problem = $false; shown = ''; shownLog = ''; auto = $false }
+    $job = @{ process = $null; folder = $null; log = $null; cancel = $false; killer = $null; read = [long]0; rest = ''; made = @{}; status = ''; view = 'steps'; problem = $false; shown = ''; auto = $false }
     # Before anything is started, the log's place says what this PC is and whether it will do.
     $check = {
         try {
@@ -285,7 +279,7 @@ function Show-MakePhone($Owner, $Preset = $null) {
     $showLog.Add_Click({
         $job.view = if ($job.view -eq 'log') { 'steps' } else { 'log' }
         $showLog.Text = if ($job.view -eq 'log') { 'Show steps' } else { 'Show log' }
-        $job.shown = ''; $job.shownLog = ''; $tail.Text = ''
+        $job.shown = ''; $tail.Text = ''
     })
     $begin = {
         try {
@@ -297,11 +291,10 @@ function Show-MakePhone($Owner, $Preset = $null) {
             $job.process = Start-Process powershell.exe -WindowStyle Hidden -ArgumentList $args -PassThru
             [void]$job.process.Handle
             foreach ($c in $start, $device, $browse, $destination, $remove, $again) { $c.Enabled = $false }
-            $job.read = [long]0; $job.rest = ''; $job.made = @{}; $job.status = ''; $tail.Text = ''; $job.shown = ''; $job.shownLog = ''
+            $job.read = [long]0; $job.rest = ''; $job.made = @{}; $job.status = ''; $tail.Text = ''; $job.shown = ''
             $bar.Value = 0; $bar.Visible = $true; $showLog.Visible = $true
             Save-Making $job.folder $PhoneDevices[$device.SelectedIndex].Id
             $progress.Text = 'Checking WSL prerequisites...'
-            $timer.Start()
         } catch { $progress.Text = $_.Exception.Message; $job.process = $null }
     }
     $start.Add_Click($begin)
@@ -326,21 +319,24 @@ function Show-MakePhone($Owner, $Preset = $null) {
     $timer.Add_Tick({
         if (-not $job.process) { return }
         try {
-            $lines = $null; $got = 0
-            if ([IO.File]::Exists($job.log)) {
-                # Every new line is read here, not only the 300 below: the maker's own lines (a step
+            if (Test-Path -LiteralPath $job.log) {
+                $lines = @(Get-Content -LiteralPath $job.log -Tail 300 -Encoding UTF8)
+                $text = $lines -join "`r`n"
+                # Follow the end only while the end is in view: someone who scrolled up to read keeps
+                # that place until they scroll back down.
+                $bottom = $tail.GetLineFromCharIndex($tail.GetCharIndexFromPosition((New-Object Drawing.Point(1, ($tail.ClientSize.Height - 1)))))
+                $atEnd = $tail.TextLength -eq 0 -or $bottom -ge $tail.GetLineFromCharIndex($tail.TextLength) - 1
+                if ($job.view -eq 'log' -and $text -ne $tail.Text -and $atEnd) { $tail.Text = $text; $tail.SelectionStart = $tail.TextLength; $tail.ScrollToCaret() }
+                # Every new line is read here, not only the 300 above: the maker's own lines (a step
                 # can write thousands of others after its STEP line) and, through Update-MakeState, the
                 # part and its start. -cmatch: iOS's restore writes "Done sending filesystem", which is
                 # not the maker's DONE.
                 $in = New-Object IO.FileStream($job.log, 'Open', 'Read', 'ReadWrite')
                 try {
-                    if ($in.Length -lt $job.read) { $job.read = [long]0; $job.rest = ''; $job.shownLog = '' }
-                    $avail = $in.Length - $job.read
-                    if ($avail -gt 0) {
-                        [void]$in.Seek($job.read, 'Begin')
-                        $bytes = New-Object byte[] ([int][Math]::Min(4194304, $avail))
-                        $got = $in.Read($bytes, 0, $bytes.Length); $job.read += $got
-                    }
+                    if ($in.Length -lt $job.read) { $job.read = [long]0; $job.rest = '' }
+                    [void]$in.Seek($job.read, 'Begin')
+                    $bytes = New-Object byte[] ([int][Math]::Min(4194304, $in.Length - $job.read))
+                    $got = $in.Read($bytes, 0, $bytes.Length); $job.read += $got
                 } finally { $in.Dispose() }
                 if ($got -gt 0) {
                     $new = @(($job.rest + [Text.Encoding]::UTF8.GetString($bytes, 0, $got)) -split "`r?`n")
@@ -351,15 +347,6 @@ function Show-MakePhone($Owner, $Preset = $null) {
                         $own = @($whole | Where-Object { $_ -cmatch '^(STEP |PROGRESS |DONE |FAILED )' })
                         if ($own.Count) { $job.status = $own[-1] }
                     }
-                }
-                if ($job.view -eq 'log' -and ($got -gt 0 -or -not $job.shownLog)) {
-                    $lines = @(Get-Content -LiteralPath $job.log -Tail 300 -Encoding UTF8)
-                    $text = $lines -join "`r`n"
-                    # Follow the end only while the end is in view: someone who scrolled up to read keeps
-                    # that place until they scroll back down.
-                    $bottom = $tail.GetLineFromCharIndex($tail.GetCharIndexFromPosition((New-Object Drawing.Point(1, ($tail.ClientSize.Height - 1)))))
-                    $atEnd = $tail.TextLength -eq 0 -or $bottom -ge $tail.GetLineFromCharIndex($tail.TextLength) - 1
-                    if ($text -ne $job.shownLog -and $atEnd) { $job.shownLog = $text; $tail.Text = $text; $tail.SelectionStart = $tail.TextLength; $tail.ScrollToCaret() }
                 }
                 $steps = Get-MakeSteps $job.made $PhoneDevices[$device.SelectedIndex].Id ([datetime]::Now)
                 $bar.Value = [int](1000 * $steps.Fraction)
@@ -379,9 +366,6 @@ function Show-MakePhone($Owner, $Preset = $null) {
                 $job.killer.Restart()
             }
             if (-not $job.process.HasExited) { return }
-            $timer.Stop()
-            if ($null -eq $lines -and [IO.File]::Exists($job.log)) { $lines = @(Get-Content -LiteralPath $job.log -Tail 300 -Encoding UTF8) }
-            if ($null -eq $lines) { $lines = @() }
             $success = $job.process.ExitCode -eq 0 -and -not $job.cancel
             $job.process.Dispose(); $job.process = $null
             if ($success) { $success = Test-PhoneFolder $job.folder }
@@ -396,7 +380,7 @@ function Show-MakePhone($Owner, $Preset = $null) {
             }
             $progress.Text = "Stopped. See the log below and $($job.log). Start again to resume."
             $bar.Visible = $false
-            if ($job.view -ne 'log') { $job.view = 'log'; $showLog.Text = 'Show steps'; $job.shownLog = $lines -join "`r`n"; $tail.Text = $job.shownLog; $tail.SelectionStart = $tail.TextLength; $tail.ScrollToCaret() }
+            if ($job.view -ne 'log') { $job.view = 'log'; $showLog.Text = 'Show steps'; $tail.Text = ($lines -join "`r`n"); $tail.SelectionStart = $tail.TextLength; $tail.ScrollToCaret() }
             $report = [IO.Path]::ChangeExtension($job.log, '.report.txt')
             if (Test-Path -LiteralPath $report) {
                 $progress.Text = "Stopped. Start again to resume. To report it, attach $report to a new issue at github.com/atomsprout/vphone-windows/issues."
@@ -408,6 +392,7 @@ function Show-MakePhone($Owner, $Preset = $null) {
         } catch { $progress.Text = $_.Exception.Message }
     })
     $f.Controls.AddRange(@($deviceLabel, $device, $intro, $destination, $browse, $remove, $again, $progress, $bar, $tail, $showLog, $start, $cancel))
+    $timer.Start()
     $f.Add_Shown({
         & $check
         # Shown comes twice here (the form is shown once before ShowDialog): start once.
@@ -418,10 +403,9 @@ function Show-MakePhone($Owner, $Preset = $null) {
         }
     })
     $destination.Add_Leave({ if (-not $job.process) { & $check } })
-    $font = $f.Font
     $f.Show(); $f.Hide()
     try { if ($f.ShowDialog($Owner) -eq 'OK') { return $job.folder } }
-    finally { $timer.Stop(); $timer.Dispose(); $f.Dispose(); if ($font) { $font.Dispose() } }
+    finally { $timer.Stop(); $timer.Dispose(); $f.Dispose() }
 }
 # First start of the installed copy: say what a phone folder is, where to get one, and let the
 # user choose it. Returns the folder, or nothing if the user closed the window.
@@ -439,13 +423,12 @@ function Show-FirstStart {
     if (Test-Path -LiteralPath $ico) { $f.Icon = New-Object Drawing.Icon($ico) }
     $p = New-Object Windows.Forms.FlowLayoutPanel
     $p.Dock = 'Fill'; $p.FlowDirection = 'TopDown'; $p.WrapContents = $false
-    $boldFont = New-Object Drawing.Font('Segoe UI', 12, [Drawing.FontStyle]::Bold)
     $add = {
         param($text, $bold, $url)
         $l = if ($url) { New-Object Windows.Forms.LinkLabel } else { New-Object Windows.Forms.Label }
         $l.Text = $text; $l.AutoSize = $true; $l.MaximumSize = New-Object Drawing.Size(520, 0)
         $l.Margin = New-Object Windows.Forms.Padding(0, 0, 0, 10)
-        if ($bold) { $l.Font = $boldFont }
+        if ($bold) { $l.Font = New-Object Drawing.Font('Segoe UI', 12, [Drawing.FontStyle]::Bold) }
         if ($url) { $l.Tag = $url; $l.Add_LinkClicked({ Start-Process $this.Tag }) }
         $p.Controls.Add($l)
     }
@@ -489,12 +472,9 @@ function Show-FirstStart {
     $bar.Controls.AddRange(@($close) + $makers + @($pick, $open))
     $f.Controls.Add($p); $f.Controls.Add($bar); $f.AcceptButton = $pick
     # Started hidden from a shortcut, the first show of a window is swallowed; spend it here.
-    $font = $f.Font; $icon = $f.Icon
-    try {
-        $f.Show(); $f.Hide()
-        [void]$f.ShowDialog()
-        $state.folder
-    } finally { $f.Dispose(); if ($boldFont) { $boldFont.Dispose() }; if ($font) { $font.Dispose() }; if ($icon) { $icon.Dispose() } }
+    $f.Show(); $f.Hide()
+    [void]$f.ShowDialog()
+    $state.folder
 }
 trap { if ($Gui){ Show-Note "$_" 'Error' }; break }
 $ctl = Join-Path $PSScriptRoot 'vphone-ctl.ps1'
@@ -635,9 +615,7 @@ $env:Path = "$Dlls;$env:Path"
 # set. A PC that also has an NVIDIA card draws with that one and keeps the interlock.
 if (-not $env:VPHONE_PIXEL_INTERLOCK) {
     try {
-        Initialize-VPhoneCores
-        $cards = @([VPhoneCores2]::VideoControllers())
-        if (-not $cards.Count) { $cards = @(Get-CimInstance Win32_VideoController -ErrorAction Stop | ForEach-Object { [string]$_.Name }) }
+        $cards = @(Get-CimInstance Win32_VideoController -ErrorAction Stop | ForEach-Object { [string]$_.Name })
         if (($cards -match 'AMD|Radeon') -and -not ($cards -match 'NVIDIA')) { $env:VPHONE_PIXEL_INTERLOCK = '0' }
     } catch { }
 }
@@ -700,17 +678,11 @@ $machine = "vresearch101,ecid=$ecid,sep-rom=$vmQemu/$seprom," +
 # on top of the phone's. When it is full every translation is dropped and made again
 # (docs/benchmarks.md). VPHONE_TB_SIZE sets it (1024 to 16384).
 $tbSize = 2048
-if ($env:VPHONE_TB_SIZE -match '^[0-9]+$') {
-    $tbSize = [Math]::Min(16384, [Math]::Max(1024, [int]$env:VPHONE_TB_SIZE))
-} else {
-    try {
-        $memBytes = [uint64]0
-        if (-not ('VPhoneCores2' -as [type]) -and (Get-Command Initialize-VPhoneCores -ErrorAction SilentlyContinue)) { Initialize-VPhoneCores }
-        if ('VPhoneCores2' -as [type]) { $memBytes = [VPhoneCores2]::TotalMemory() }
-        $hostGb = if ($memBytes -gt 0) { $memBytes / 1GB } else { (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory / 1GB }
-        if ($hostGb -ge 60) { $tbSize = 8192 } elseif ($hostGb -ge 30) { $tbSize = 6144 } elseif ($hostGb -ge 22) { $tbSize = 4096 }
-    } catch { }
-}
+try {
+    $hostGb = (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory / 1GB
+    if ($hostGb -ge 60) { $tbSize = 8192 } elseif ($hostGb -ge 30) { $tbSize = 6144 } elseif ($hostGb -ge 22) { $tbSize = 4096 }
+} catch { }
+if ($env:VPHONE_TB_SIZE -match '^[0-9]+$') { $tbSize = [Math]::Min(16384, [Math]::Max(1024, [int]$env:VPHONE_TB_SIZE)) }
 $a = @(
     '-M', $machine, '-accel', "tcg,tb-size=$tbSize",
     '-smp', "$Smp,maxcpus=$($Smp + 1)", '-m', $Mem, '-bios', "$VM/$rom",

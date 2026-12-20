@@ -55,8 +55,7 @@ def arm(text):
     row["qemu"] = str(Path(row["qemu"]).resolve())
     if not Path(row["qemu"]).is_file():
         raise argparse.ArgumentTypeError("QEMU executable does not exist")
-    with open(row["qemu"], "rb") as f:
-        row["sha256"] = hashlib.file_digest(f, "sha256").hexdigest()
+    row["sha256"] = hashlib.sha256(Path(row["qemu"]).read_bytes()).hexdigest()
     return row
 
 
@@ -233,12 +232,10 @@ def report(data):
     print("| Metric | Arm | Boots | Mean | SD between boots | Difference to first, % (95% CI) |")
     print("|---|---|---:|---:|---:|---|")
     result = {}
-    row_metrics = [(r["arm"], r["round"], metrics(r)) for r in rows if r["status"] == "ok"]
     for metric in metrics({}):
-        values = {name: {} for name in names}
-        for arm_name, rnd, m in row_metrics:
-            if arm_name in values and m[metric] is not None:
-                values[arm_name][rnd] = m[metric]
+        values = {name: {r["round"]: metrics(r)[metric] for r in rows
+                        if r["arm"] == name and r["status"] == "ok" and metrics(r)[metric] is not None}
+                  for name in names}
         result[metric] = {}
         for name in names:
             v = list(values[name].values())

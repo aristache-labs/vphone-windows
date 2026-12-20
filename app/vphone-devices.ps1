@@ -36,15 +36,10 @@ function Get-PhoneSystem($Model) {
 function Get-PhoneInfo([string]$Folder) {
     $id = Get-PlistText (Join-Path $Folder 'config.plist') 'guestProductType'
     if (-not $id) { $id = 'iPhone17,3' }
-    $known = $null
-    foreach ($d in $PhoneDevices) { if ($d.Id -eq $id) { $known = $d; break } }
+    $known = $PhoneDevices | Where-Object { $_.Id -eq $id } | Select-Object -First 1
     $ios = ''
-    try {
-        foreach ($dir in [IO.Directory]::EnumerateDirectories($Folder, '*_Restore')) {
-            if ([IO.Path]::GetFileName($dir) -match '_(\d+(\.\d+)+)_') { $ios = $Matches[1] }
-            break
-        }
-    } catch { }
+    $tree = Get-ChildItem -LiteralPath $Folder -Directory -Filter '*_Restore' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($tree -and $tree.Name -match '_(\d+(\.\d+)+)_') { $ios = $Matches[1] }
     if (-not $ios -and $known) { $ios = $known.Ios }
     [pscustomobject]@{
         Folder = $Folder; Id = $id; Ios = $ios
@@ -64,37 +59,17 @@ function Test-PhoneFolder([string]$Folder) {
 
 # The C# class VPhoneCores2: Performance() gives the affinity mask of the performance-core threads of
 # a hybrid CPU (0 where that does not apply), and Cores the physical cores guest CPUs run on. Used by
-# the launcher and by the maker, which both give a phone no more CPUs than that. TotalMemory() and
-# VideoControllers() read RAM and display adapters via Win32 without loading WMI/CimCmdlets.
+# the launcher and by the maker, which both give a phone no more CPUs than that.
 function Initialize-VPhoneCores {
     if (-not ('VPhoneCores2' -as [type])) {
             Add-Type @'
 using System;
-using System.Collections.Generic;
 using System.Runtime.InteropServices;
-using System.Text;
 public static class VPhoneCores2 {
     [DllImport("kernel32.dll", SetLastError=true)]
     static extern bool GetLogicalProcessorInformationEx(int rel, IntPtr buf, ref int len);
     [DllImport("kernel32.dll")]
     static extern ushort GetActiveProcessorGroupCount();
-    [StructLayout(LayoutKind.Sequential)]
-    struct MEMORYSTATUSEX {
-        public uint dwLength, dwMemoryLoad;
-        public ulong ullTotalPhys, ullAvailPhys, ullTotalPageFile, ullAvailPageFile, ullTotalVirtual, ullAvailVirtual, ullAvailExtendedVirtual;
-    }
-    [DllImport("kernel32.dll", SetLastError=true)]
-    static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX s);
-    [StructLayout(LayoutKind.Sequential)]
-    struct SP_DEVINFO_DATA { public uint cbSize; public Guid ClassGuid; public uint DevInst; public IntPtr Reserved; }
-    [DllImport("setupapi.dll", CharSet=CharSet.Unicode, SetLastError=true)]
-    static extern IntPtr SetupDiGetClassDevsW(ref Guid classGuid, string enumerator, IntPtr hwndParent, uint flags);
-    [DllImport("setupapi.dll", SetLastError=true)]
-    static extern bool SetupDiEnumDeviceInfo(IntPtr set, uint index, ref SP_DEVINFO_DATA data);
-    [DllImport("setupapi.dll", CharSet=CharSet.Unicode, SetLastError=true)]
-    static extern bool SetupDiGetDeviceRegistryPropertyW(IntPtr set, ref SP_DEVINFO_DATA data, uint prop, out uint regType, byte[] buf, uint size, out uint reqSize);
-    [DllImport("setupapi.dll", SetLastError=true)]
-    static extern bool SetupDiDestroyDeviceInfoList(IntPtr set);
     // Physical cores that guest CPUs run on: the performance cores of a hybrid CPU, else all. 0 if unknown.
     public static int Cores;
     public static long Performance() {
@@ -125,37 +100,6 @@ public static class VPhoneCores2 {
             return mixed ? best : 0;
         } finally { Marshal.FreeHGlobal(buf); }
     }
-    public static ulong TotalMemory() {
-        var s = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf(typeof(MEMORYSTATUSEX)) };
-        return GlobalMemoryStatusEx(ref s) ? s.ullTotalPhys : 0UL;
-    }
-    static string ReadDevProp(IntPtr set, ref SP_DEVINFO_DATA data, uint prop, ref byte[] buf) {
-        uint type, req;
-        if (!SetupDiGetDeviceRegistryPropertyW(set, ref data, prop, out type, buf, (uint)buf.Length, out req)) {
-            if (Marshal.GetLastWin32Error() != 122 || req <= (uint)buf.Length || req > 65536) return null;
-            buf = new byte[req];
-            if (!SetupDiGetDeviceRegistryPropertyW(set, ref data, prop, out type, buf, (uint)buf.Length, out req)) return null;
-        }
-        if (req < 2) return null;
-        string s = Encoding.Unicode.GetString(buf, 0, (int)req).TrimEnd('\0');
-        return s.Length > 0 ? s : null;
-    }
-    public static string[] VideoControllers() {
-        var guid = new Guid("4d36e968-e325-11ce-bfc1-08002be10318");
-        IntPtr h = SetupDiGetClassDevsW(ref guid, null, IntPtr.Zero, 2); // DIGCF_PRESENT
-        if (h == new IntPtr(-1)) return new string[0];
-        var list = new List<string>();
-        try {
-            var data = new SP_DEVINFO_DATA { cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVINFO_DATA)) };
-            var buf = new byte[1024];
-            for (uint i = 0; SetupDiEnumDeviceInfo(h, i, ref data); i++) {
-                string name = ReadDevProp(h, ref data, 0x0C, ref buf); // SPDRP_FRIENDLYNAME
-                if (name == null) name = ReadDevProp(h, ref data, 0x00, ref buf); // SPDRP_DEVICEDESC
-                if (name != null) list.Add(name);
-            }
-        } finally { SetupDiDestroyDeviceInfoList(h); }
-        return list.ToArray();
-    }
 }
 '@ -ErrorAction Stop
     }
@@ -166,16 +110,8 @@ public static class VPhoneCores2 {
 function Get-PcFacts([string]$Folder) {
     $facts = [pscustomobject]@{ Cores = 0; MemoryGB = 0; Cards = @(); Drive = ''; FreeGB = -1; SystemDrive = $env:SystemDrive; SystemFreeGB = -1; Wsl = $false }
     try { Initialize-VPhoneCores; [void][VPhoneCores2]::Performance(); $facts.Cores = [VPhoneCores2]::Cores } catch { }
-    try {
-        $mem = if ('VPhoneCores2' -as [type]) { [VPhoneCores2]::TotalMemory() } else { [uint64]0 }
-        if ($mem -gt 0) { $facts.MemoryGB = [int][Math]::Round($mem / 1GB) }
-        else { $facts.MemoryGB = [int][Math]::Round((Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory / 1GB) }
-    } catch { }
-    try {
-        $cards = if ('VPhoneCores2' -as [type]) { @([VPhoneCores2]::VideoControllers()) } else { @() }
-        if ($cards.Count) { $facts.Cards = @($cards) }
-        else { $facts.Cards = @(Get-CimInstance Win32_VideoController -ErrorAction Stop | ForEach-Object { [string]$_.Name } | Where-Object { $_ }) }
-    } catch { }
+    try { $facts.MemoryGB = [int][Math]::Round((Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory / 1GB) } catch { }
+    try { $facts.Cards = @(Get-CimInstance Win32_VideoController -ErrorAction Stop | ForEach-Object { [string]$_.Name } | Where-Object { $_ }) } catch { }
     if ($Folder) {
         try {
             $root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($Folder))
@@ -252,15 +188,15 @@ function Format-PcCheck($Check) {
 # create-vm.sh gives its step in the log; 'copy' is the maker's own sixth step. Seconds 0: too short
 # to count, or (the download) not this PC's speed but the connection's.
 $MakeParts = @(
-    [pscustomobject]@{ Key = 'sanity'; Title = 'Check the tools'; ShortTitle = 'Check the tools'; Seconds = 0 }
-    [pscustomobject]@{ Key = 'bundle'; Title = 'Lay out the phone folder'; ShortTitle = 'Lay out the phone folder'; Seconds = 0 }
-    [pscustomobject]@{ Key = 'firmware'; Title = 'Download the firmware (as fast as the connection)'; ShortTitle = 'Download the firmware'; Seconds = 0 }
-    [pscustomobject]@{ Key = 'gpu-driver'; Title = 'Get the graphics driver'; ShortTitle = 'Get the graphics driver'; Seconds = 0 }
-    [pscustomobject]@{ Key = 'prepare'; Title = 'Unpack the firmware'; ShortTitle = 'Unpack the firmware'; Seconds = 19 }
-    [pscustomobject]@{ Key = 'patch'; Title = 'Change the boot files for the emulator'; ShortTitle = 'Change the boot files for the emulator'; Seconds = 52 }
-    [pscustomobject]@{ Key = 'restore'; Title = 'Install iOS'; ShortTitle = 'Install iOS'; Seconds = 1685 }
-    [pscustomobject]@{ Key = 'cfw'; Title = 'Set iOS up (the longest part; quiet for long stretches)'; ShortTitle = 'Set iOS up'; Seconds = 1777 }
-    [pscustomobject]@{ Key = 'copy'; Title = 'Copy the phone to Windows'; ShortTitle = 'Copy the phone to Windows'; Seconds = 145 }
+    [pscustomobject]@{ Key = 'sanity'; Title = 'Check the tools'; Seconds = 0 }
+    [pscustomobject]@{ Key = 'bundle'; Title = 'Lay out the phone folder'; Seconds = 0 }
+    [pscustomobject]@{ Key = 'firmware'; Title = 'Download the firmware (as fast as the connection)'; Seconds = 0 }
+    [pscustomobject]@{ Key = 'gpu-driver'; Title = 'Get the graphics driver'; Seconds = 0 }
+    [pscustomobject]@{ Key = 'prepare'; Title = 'Unpack the firmware'; Seconds = 19 }
+    [pscustomobject]@{ Key = 'patch'; Title = 'Change the boot files for the emulator'; Seconds = 52 }
+    [pscustomobject]@{ Key = 'restore'; Title = 'Install iOS'; Seconds = 1685 }
+    [pscustomobject]@{ Key = 'cfw'; Title = 'Set iOS up (the longest part; quiet for long stretches)'; Seconds = 1777 }
+    [pscustomobject]@{ Key = 'copy'; Title = 'Copy the phone to Windows'; Seconds = 145 }
 )
 
 # Follows a maker's log. State is a hashtable that starts empty; Lines are the log's new lines; Now
@@ -269,22 +205,16 @@ $MakeParts = @(
 function Update-MakeState([hashtable]$State, [string[]]$Lines, [datetime]$Now) {
     if (-not $State.ContainsKey('Took')) { $State.Took = @{}; $State.Step = 0; $State.StepText = ''; $State.Part = ''; $State.Since = $Now }
     $start = [string][char]0x25B6; $skipped = [string][char]0x2022
-    $esc = [char]27; $ord = [StringComparison]::Ordinal
     foreach ($raw in $Lines) {
-        if (-not $raw -or $raw.Length -lt 4) { continue }
-        $line = if ($raw.IndexOf($esc) -ge 0) { $raw -replace "$([char]27)\[[0-9;]*m", '' } else { $raw }
-        if ($line.StartsWith('==>', $ord)) {
-            if ($line -match "^==> $start (\S+)\s*$") { $State.Part = $Matches[1]; $State.Since = $Now }
-            elseif ($line -match '^==>\s+(\S+) took (\d+) min (\d+) s\s*$') { $State.Took[$Matches[1]] = [int]$Matches[2] * 60 + [int]$Matches[3] }
-            elseif ($line -match "^==>\s+$skipped (\S+)\s+\(already done\)") { $State.Took[$Matches[1]] = 0 }
-        }
-        elseif ($line.StartsWith('STEP ', $ord) -and $line -cmatch '^STEP (\d+)/6 (.+)$') {
+        $line = $raw -replace "$([char]27)\[[0-9;]*m", ''
+        if ($line -cmatch '^STEP (\d+)/6 (.+)$') {
             $State.Step = [int]$Matches[1]; $State.StepText = $Matches[2]
             if ($State.Step -eq 6) { $State.Part = 'copy'; $State.Since = $Now } elseif ($State.Step -lt 5) { $State.Part = '' }
         }
-        elseif ($line.StartsWith('PROGRESS ', $ord) -and $line -cmatch '^PROGRESS Step 6 finished in (\d+):(\d+):(\d+)') {
-            $State.Took['copy'] = [int]$Matches[1] * 3600 + [int]$Matches[2] * 60 + [int]$Matches[3]
-        }
+        elseif ($line -match "^==> $start (\S+)\s*$") { $State.Part = $Matches[1]; $State.Since = $Now }
+        elseif ($line -match '^==>\s+(\S+) took (\d+) min (\d+) s\s*$') { $State.Took[$Matches[1]] = [int]$Matches[2] * 60 + [int]$Matches[3] }
+        elseif ($line -match "^==>\s+$skipped (\S+)\s+\(already done\)") { $State.Took[$Matches[1]] = 0 }
+        elseif ($line -cmatch '^PROGRESS Step 6 finished in (\d+):(\d+):(\d+)') { $State.Took['copy'] = [int]$Matches[1] * 3600 + [int]$Matches[2] * 60 + [int]$Matches[3] }
     }
 }
 
@@ -342,7 +272,7 @@ function Get-MakeSteps([hashtable]$State, [string]$DeviceId, [datetime]$Now) {
     $total = 0.0; $behind = 0.0
     for ($i = 0; $i -lt $MakeParts.Count; $i++) {
         $part = $MakeParts[$i]; $whole = $part.Seconds * $model; $total += $whole
-        $title = $part.ShortTitle
+        $title = $part.Title -replace ' \(.*\)$', ''
         if ($i -eq $at) {
             $behind += [Math]::Min($spent, $whole)
             $lines.Add("Now`t${title}: $([int][Math]::Floor($spent / 60)) min so far" + $(if ($whole -gt 0) { '; ' + (& $about $whole) } else { '' }))

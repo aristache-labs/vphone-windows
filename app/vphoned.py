@@ -45,27 +45,19 @@ def rpc_error(message):
 
 
 def connect(timeout):
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    s.settimeout(timeout)
+    s = socket.create_connection(("127.0.0.1", PORT), timeout=timeout)
     try:
-        s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        s.connect(("127.0.0.1", PORT))
         s.sendall(b"CONNECT %d\n" % GUEST_PORT)
-        line = bytearray()
-        while True:
-            c = s.recv(4096)
+        line = b""
+        while not line.endswith(b"\n"):
+            c = s.recv(1)
             if not c:
                 raise ConnectionError("the guest did not accept the connection (is vphoned up yet?)")
-            line.extend(c)
-            nl = line.find(b"\n")
-            if nl >= 0:
-                if nl + 1 > 65536:
-                    raise RuntimeError("bridge reply too large")
-                break
+            line += c
             if len(line) > 65536:
                 raise RuntimeError("bridge reply too large")
         if not line.startswith(b"OK"):
-            raise ConnectionError("bridge said: %r" % bytes(line[:nl + 1]))
+            raise ConnectionError("bridge said: %r" % line)
         return s
     except Exception:
         s.close()
@@ -75,71 +67,35 @@ def connect(timeout):
 def response(s, target=None):
     # The bridge stays open after replying, so Content-Length is mandatory.
     head = bytearray()
-    chunk_size = 65536 if target is not None else 8192
-    search_from = 0
-    while True:
-        c = s.recv(chunk_size)
+    while not head.endswith(b"\r\n\r\n"):
+        c = s.recv(1)
         if not c:
             raise RuntimeError("incomplete HTTP headers")
         head.extend(c)
-        sep = head.find(b"\r\n\r\n", search_from)
-        if sep >= 0:
-            if sep + 4 > 65536:
-                raise RuntimeError("HTTP headers too large")
-            break
         if len(head) > 65536:
             raise RuntimeError("HTTP headers too large")
-        search_from = max(0, len(head) - 3)
-    lines = bytes(head[:sep]).split(b"\r\n")
+    lines = bytes(head).split(b"\r\n")
     status = int(lines[0].split(b" ", 2)[1])
     lengths = [l.split(b":", 1)[1] for l in lines if l.lower().startswith(b"content-length:")]
     if len(lengths) != 1 or not lengths[0].strip().isdigit():
         raise RuntimeError("missing or invalid Content-Length")
-    total = int(lengths[0])
-    extra = memoryview(head)[sep + 4:]
-    take = min(len(extra), total)
-    left = total - take
-    if target is not None and 200 <= status < 300:
-        if take:
-            target.write(extra[:take])
-        if left:
-            buf = bytearray(min(left, 1024 * 1024))
-            mv = memoryview(buf)
-            while left:
-                n = s.recv_into(mv[:min(left, len(buf))])
-                if not n:
-                    raise RuntimeError("incomplete HTTP body")
-                target.write(mv[:n])
-                left -= n
-        return status, b""
-    if left == 0:
-        data = bytes(extra[:take])
-    elif total <= 64 * 1024 * 1024:
-        data = bytearray(total)
-        mv = memoryview(data)
-        if take:
-            mv[:take] = extra[:take]
-        pos = take
-        while left:
-            n = s.recv_into(mv[pos:pos + left])
-            if not n:
-                raise RuntimeError("incomplete HTTP body")
-            pos += n
-            left -= n
-    else:
-        data = bytearray(extra[:take])
-        while left:
-            chunk = s.recv(min(left, 1024 * 1024))
-            if not chunk:
-                raise RuntimeError("incomplete HTTP body")
-            left -= len(chunk)
+    left = int(lengths[0])
+    data = bytearray()
+    while left:
+        chunk = s.recv(min(left, 1024 * 1024))
+        if not chunk:
+            raise RuntimeError("incomplete HTTP body")
+        left -= len(chunk)
+        if target is not None and 200 <= status < 300:
+            target.write(chunk)
+        else:
             data.extend(chunk)
     if not 200 <= status < 300:
         raise rpc_error("HTTP %d: %s" % (status, data.decode(errors="replace")))
     try:
         return status, json.loads(data)
     except ValueError:
-        return status, data if isinstance(data, bytes) else bytes(data)
+        return status, bytes(data)
 
 
 def http(method, path, body=None, timeout=40):
@@ -147,7 +103,7 @@ def http(method, path, body=None, timeout=40):
         head = "%s %s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n" % (method, path)
         data = b""
         if body is not None:
-            data = json.dumps(body, separators=(",", ":")).encode()
+            data = json.dumps(body).encode()
             head += "Content-Type: application/json\r\nContent-Length: %d\r\n" % len(data)
         # No half-close: vphoned drops a connection whose write side is shut.
         s.sendall(head.encode() + b"\r\n" + data)
@@ -165,14 +121,12 @@ def put(local, guest):
                 "Content-Type: application/octet-stream\r\nContent-Length: %d\r\n\r\n") % (content_path(guest), size)
         s.sendall(head.encode())
         sent, last = 0, time.monotonic()
-        buf = bytearray(min(1024 * 1024, max(4096, size)))
-        mv = memoryview(buf)
         while sent < size:
-            n = source.readinto(mv[:min(len(buf), size - sent)])
-            if not n:
+            chunk = source.read(min(1024 * 1024, size - sent))
+            if not chunk:
                 raise RuntimeError("upload file changed while reading")
-            s.sendall(mv[:n])
-            sent += n
+            s.sendall(chunk)
+            sent += len(chunk)
             now = time.monotonic()
             if now - last >= 1:
                 print("Uploaded %d / %d bytes" % (sent, size), file=sys.stderr)
@@ -267,8 +221,7 @@ def main(a):
                 time.sleep(2)
     elif c == "screenshot":
         r = rpc("screen.screenshot", {})
-        with open(a[1], "wb") as f:
-            f.write(base64.b64decode(r["data"]))
+        open(a[1], "wb").write(base64.b64decode(r["data"]))
         out = {k: v for k, v in r.items() if k != "data"}
     elif c == "top":
         top(float(a[1]) if len(a) > 1 else 5); return 0

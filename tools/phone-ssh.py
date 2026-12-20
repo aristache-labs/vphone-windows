@@ -53,10 +53,7 @@ class Qmp:
         return self._send({'execute': 'human-monitor-command', 'arguments': {'command-line': line}}).get('return', '')
 
     def close(self):
-        try:
-            self.f.close()
-        finally:
-            self.s.close()
+        self.s.close()
 
 
 def main():
@@ -92,8 +89,7 @@ def main():
         os.makedirs(os.path.dirname(a.key), exist_ok=True)
         subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'vphone', '-f', a.key], check=True)
         print('made the key', a.key)
-    with open(a.key + '.pub') as kf:
-        pub = kf.read().strip()
+    pub = open(a.key + '.pub').read().strip()
     d = home + '/.ssh'
     keys = d + '/authorized_keys'
     try:
@@ -122,11 +118,9 @@ def main():
     known = os.path.join(os.path.dirname(a.key), 'vphone_known_hosts')
     lines = []
     if os.path.exists(known):
-        with open(known) as kh:
-            lines = [l for l in kh.read().splitlines() if l and not l.startswith(alias + ' ')]
+        lines = [l for l in open(known).read().splitlines() if l and not l.startswith(alias + ' ')]
     lines.append('%s %s' % (alias, ' '.join(host_key.split()[:2])))
-    with open(known, 'w') as kh:
-        kh.write('\n'.join(lines) + '\n')
+    open(known, 'w').write('\n'.join(lines) + '\n')
     print("the phone's host key is in %s" % known)
     print()
     print('ssh -i "%s" -p %d -o HostKeyAlias=%s -o "UserKnownHostsFile=%s" %s@127.0.0.1' % (a.key, a.port, alias, known, user))

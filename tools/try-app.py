@@ -115,8 +115,7 @@ def main():
     if len(alive) >= 2:
         res['guest_cpus_used'] = round((alive[-1][1] - alive[0][1]) / (alive[-1][0] - alive[0][0]), 2)
         res['memory_mb'] = round(alive[-1][2] / 1048576)
-    with open(os.path.join(a.out, name + '.json'), 'w') as jf:
-        json.dump(res, jf, indent=1)
+    json.dump(res, open(os.path.join(a.out, name + '.json'), 'w'), indent=1)
     print(json.dumps(res, indent=1))
     return 0
 
