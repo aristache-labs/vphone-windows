@@ -250,8 +250,8 @@ about 50 seconds later. No game was played and no game data was added.
 | App | Version | Installs | Starts | Draws | What happens |
 |---|---|---|---|---|---|
 | [Foxwick](https://github.com/atomsprout/foxwick-release) (free) | 1.9 (25) | yes, 6 s | yes | yes | Its title screen, in landscape: the fox, the fire, the moon and the Play button. |
-| Block Drop | 1.0.82 | yes, 5 s | yes | yes, with a defect | A falling-block game that plays itself while idle: score, next piece and the board draw, but **every placed piece is solid black** with a coloured edge. Whether the pieces are meant to be coloured was not checked on a real device. |
-| Grimoji | 0.4.3 | yes, 14 s | yes | yes, with a defect | Its match board and timer after the notification prompt. Water drops and some emoji draw in colour; **the fire and rock tiles are solid black shapes**. Not checked on a real device. |
+| Block Drop | 1.0.82 | yes, 5 s | yes | yes, with a defect | A falling-block game that plays itself while idle: score, next piece and the board draw, but **every placed piece is solid black** with a coloured edge. Whether the pieces are meant to be coloured was not checked on a real device. Fixed in 0.5.53; see [below](#flutter-apps-black-shapes-fixed-in-0553). |
+| Grimoji | 0.4.3 | yes, 14 s | yes | yes, with a defect | Its match board and timer after the notification prompt. Water drops and some emoji draw in colour; **the fire and rock tiles are solid black shapes**. Not checked on a real device. Fixed in 0.5.53; see [below](#flutter-apps-black-shapes-fixed-in-0553). |
 | LÖVE template | 0.1.2 | yes, 2 s | yes | yes | A night forest scene with two moving eyes and a flame, in landscape, using 0.7 guest CPUs. |
 | [PPSSPP](https://github.com/hrydgard/ppsspp) | 2.0.1 | yes, 4 s | yes | yes | Its Games tab listing the app's folder. No game was run. |
 | [iSH](https://github.com/ish-app/ish) | build 494 | yes, 2 s | yes | yes | The Alpine welcome text and a shell prompt. Nothing was typed. |
@@ -261,6 +261,30 @@ about 50 seconds later. No game was played and no game data was added.
 
 All nine were still running at the end of their minute. The black shapes in Block Drop and
 Grimoji look like ETPad's black surfaces (see below), but that was not looked into.
+
+## Flutter apps' black shapes: fixed in 0.5.53
+
+Looked into and fixed on 2026-12-20, on the same PC and iPhone 16 (iOS 27.0.1). Block Drop and
+Grimoji are both Flutter apps; Flutter draws with its Impeller renderer on iOS. Setting
+`FLTEnableImpeller` to false in a copy of each app changed nothing: the Flutter in them no longer
+has another renderer on iOS.
+
+The shaders the apps handed over were kept with a debug build, and among them were Impeller's
+gradient shaders that read their colour stops from a storage buffer
+(`linear_gradient_ssbo_fill`, `radial_gradient_ssbo_fill`). Impeller's shaders are written in GLSL
+and turned into Metal by SPIRV-Cross, which writes the GLSL array of unknown length as an array of
+one element, `ColorPoint colors[1]`, in a struct passed by reference, and reads it past that
+element. Metal does not bound those reads. metal2vulkan bound the buffer to the size the shader
+declares for that struct, 32 bytes, one stop; under Vulkan's robust buffer access every later stop
+then read as zero, and the gradient came out black. With the declared size raised to 4096 bytes in
+a replaced copy of the two shaders, Grimoji's fire, rock and wave drew in colour. 0.5.53 no longer
+bounds a `device` buffer passed by reference to its declared size (`constant` ones keep the bound,
+since they may become uniform buffers, whose size is limited). With that build, Grimoji's tiles
+and Block Drop's pieces draw in colour without any replaced shader.
+
+Not checked: whether the purple blocks in a Flutter app on an Intel Arc
+([issue 52](https://github.com/atomsprout/vphone-windows/issues/52)) have the same cause; no Intel
+card is here. Flutter apps were tried only on NVIDIA.
 
 ## ETPad and Phira: what was found
 

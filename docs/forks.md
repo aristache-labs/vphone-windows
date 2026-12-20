@@ -30,6 +30,14 @@ here on their own: they are no longer merged with upstream, and a fix from upstr
 hand where it applies. The QEMU fork's upstreams have nothing newer than our pin. Checked on
 2026-12-12.
 
+For 0.5.53 (2026-12-20), metal2vulkan is pinned at `8f60cae`, "memory: a device reference does
+not bound a dynamic index to its declared size", on top of `ad8dfcf`: a `device` buffer passed by
+reference is no longer bound to the size its shader declares, which turned Flutter's gradients
+black (see [Compatibility](compatibility.md#flutter-apps-black-shapes-fixed-in-0553)). Its changed
+test passes in WSL; the library suite has the same 320 failures with and without it, all of them
+checks that need `spirv-val`, which that environment does not have. A build with it drew Block
+Drop and Grimoji in colour and passed `tools/smoke.py` on the NVIDIA test machine.
+
 For 0.5.41 (2026-12-15), metal2vulkan is pinned at `f00c461`, "Radeon RX 7700 XT: also
 without maximal reconvergence and quad control", from
 [atomsprout/metal2vulkan#5](https://github.com/atomsprout/metal2vulkan/pull/5) (its merge commit

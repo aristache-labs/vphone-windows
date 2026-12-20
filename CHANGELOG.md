@@ -38,6 +38,32 @@
   streaming OpenGL ES kernelcache patching, slicing-by-8 / zero-block CRC32 for sparse phone
   transfers, chunked IPC reads, and `mmap` / `bisect` optimizations in `tools/`.
 
+## 0.5.53 — 2026-12-20
+
+### Fixed
+
+- Flutter apps draw their gradients in colour instead of solid black: Block Drop's pieces and
+  Grimoji's fire and rock tiles. Flutter's renderer reads a gradient's colour stops from a buffer
+  that its shaders declare as one stop long and read past, as Metal allows; metal2vulkan bounded
+  the buffer to that declared size, so every later stop read as zero. It no longer bounds a
+  `device` buffer passed by reference. Checked on 2026-12-20 on the NVIDIA test PC with an
+  iPhone 16 (iOS 27.0.1), Block Drop 1.0.82 and Grimoji 0.4.3; what was found is in the
+  compatibility page. Whether this is also the cause of the purple blocks on an Intel Arc
+  (issue 52) is not known.
+
+### Checked
+
+- The release emulator built from the new pin, `tools/smoke.py` on an iPhone 16 (iOS 27.0.1) on
+  the NVIDIA test PC, 2026-12-20: PASS with Settings, Safari, Maps, Block Drop, Grimoji, Foxwick,
+  the LÖVE template and PPSSPP. iOS answered after 87 s and shut down from inside in 11 s; no
+  crash or refused line. A location prompt from Maps covered the later pictures; Block Drop and
+  Grimoji were pictured again on their own and drew in colour.
+- metal2vulkan's library tests in WSL: the changed test passes, and the same 320 tests fail with
+  and without the change, all checks that need `spirv-val`, which that environment does not have.
+- The installed 0.5.53 (its emulator the same file as above), `tools/smoke.py` with Settings,
+  Safari and Block Drop: PASS; iOS answered after 77 s.
+- The maker keeps 0.5.52's WSL tools archive: the change does not reach making a phone.
+
 ## 0.5.52 — 2026-12-20
 
 ### Fixed
