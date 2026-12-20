@@ -24,7 +24,7 @@ if (Test-Path -LiteralPath $Out) {
 
 # MSYS2_ROOT permits other installations; the current development default stays usable.
 $msys = $env:MSYS2_ROOT
-if (-not $msys) { $msys = 'D:\msys64' }
+if (-not $msys) { $msys = 'C:\msys64' }
 $dllDir = Join-Path $msys 'clang64\bin'
 $objdump = Join-Path $dllDir 'objdump.exe'
 $pacman = Join-Path $msys 'usr\bin\pacman.exe'
