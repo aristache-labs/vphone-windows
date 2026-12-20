@@ -70,7 +70,7 @@ The graphics profile does not show graphics as the launch bottleneck. Shader com
 ## Window, input and lifecycle
 
 The PowerShell shell places the SDL3 picture window inside the visible phone area. On iPhone 16,
-an OpenFrames bezel sits over that window, with a floating menu pill above and status pill below.
+an OpenFrames bezel sits over that window, with a floating title pill above and status pill below. The menu button opens a drop-down with Phone, View and Help.
 The classic view keeps its menu bar above the picture and status bar below. Shell and emulator
 remain separate processes communicating through command-line arguments and sockets.
 

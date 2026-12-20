@@ -8,13 +8,13 @@ Start **vphone-windows** from the Start menu. Click to tap, drag to swipe, and h
 
 For iPhone 16, the window starts with a Black device frame around the live screen. A rounded
 title bar sits above the phone and a status bar sits below it. Drag the title bar to move the
-window. Click its menu button to show **Phone**, **View** and **Help**. Use **View > Frame color** to choose Black, Red,
+window. Click its menu button to open a drop-down with **Phone**, **View** and **Help**. Use **View > Frame color** to choose Black, Red,
 Pink, Teal, Ultramarine or White. **View > Classic window** returns to the previous layout;
 **View > iPhone 16 frame** switches back. The view and color are remembered between starts.
 Other phone models keep the classic window. The frame artwork comes from
 [OpenFrames](https://github.com/ethylene-glycol/openframes) under CC0.
-The frame was checked with a synthetic picture window on Windows on 2026-12-20. Its behavior
-with a booted iPhone has not yet been verified.
+The frame was checked with a booted iPhone 16 on Windows on 2026-12-20: the Home Screen drew
+inside the frame. The compact title bar and the drop-down menu have not yet been verified.
 
 ## Phone menu
 

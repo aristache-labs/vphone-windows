@@ -799,27 +799,29 @@ public struct RECT { public int L, T, R, B; }
     $view.Dock = 'Fill'; $view.BackColor = [Drawing.Color]::Black
     $dark = [Drawing.Color]::FromArgb(30, 30, 30)
     $header = New-Object Windows.Forms.Panel
-    $header.Dock = 'Top'; $header.Height = [int](72 * $dpiScale); $header.BackColor = $dark
+    $header.Dock = 'Top'; $header.Height = [int](40 * $dpiScale); $header.BackColor = $dark
     $heading = New-Object Windows.Forms.Label
     $heading.Text = 'iPhone 16'; $heading.ForeColor = [Drawing.Color]::White
-    $heading.Font = New-Object Drawing.Font('Segoe UI', [single](20 * $dpiScale), [Drawing.FontStyle]::Regular, [Drawing.GraphicsUnit]::Pixel)
-    $heading.AutoSize = $true; $heading.Location = New-Object Drawing.Point([int](20 * $dpiScale), [int](10 * $dpiScale))
+    $heading.Font = New-Object Drawing.Font('Segoe UI', [single](14 * $dpiScale), [Drawing.FontStyle]::Regular, [Drawing.GraphicsUnit]::Pixel)
+    $heading.AutoSize = $true; $heading.Location = New-Object Drawing.Point([int](14 * $dpiScale), [int](11 * $dpiScale))
     $subheading = New-Object Windows.Forms.Label
     $subheading.Text = $(if ($info -and $info.Ios) { 'iOS ' + $info.Ios } else { 'iPhone 16' })
     $subheading.ForeColor = [Drawing.Color]::FromArgb(145, 145, 145)
-    $subheading.Font = $font; $subheading.AutoSize = $true
-    $subheading.Location = New-Object Drawing.Point([int](20 * $dpiScale), [int](40 * $dpiScale))
+    $subheading.Font = New-Object Drawing.Font('Segoe UI', [single](11 * $dpiScale), [Drawing.FontStyle]::Regular, [Drawing.GraphicsUnit]::Pixel)
+    $subheading.AutoSize = $true
+    $subheading.Location = New-Object Drawing.Point([int](78 * $dpiScale), [int](13 * $dpiScale))
     $menuButton = New-Object Windows.Forms.Button
-    $menuButton.Text = [char]0x2630; $menuButton.Font = New-Object Drawing.Font('Segoe UI', [single](22 * $dpiScale), [Drawing.FontStyle]::Regular, [Drawing.GraphicsUnit]::Pixel)
+    $menuButton.Text = [char]0x2630; $menuButton.Font = New-Object Drawing.Font('Segoe UI', [single](16 * $dpiScale), [Drawing.FontStyle]::Regular, [Drawing.GraphicsUnit]::Pixel)
     $menuButton.FlatStyle = 'Flat'; $menuButton.FlatAppearance.BorderSize = 0
     $menuButton.BackColor = [Drawing.Color]::FromArgb(44, 44, 44); $menuButton.ForeColor = [Drawing.Color]::White
-    $menuButton.Size = New-Object Drawing.Size([int](48 * $dpiScale), [int](48 * $dpiScale))
+    $menuButton.Size = New-Object Drawing.Size([int](28 * $dpiScale), [int](28 * $dpiScale))
     $menuButton.Anchor = 'Top,Right'
-    $menuButton.Location = New-Object Drawing.Point(0, [int](12 * $dpiScale))
+    $menuButton.Location = New-Object Drawing.Point(0, [int](6 * $dpiScale))
     $header.Add_Resize({
-        $menuButton.Left = $header.ClientSize.Width - $menuButton.Width - [int](12 * $dpiScale)
-        [VPhone.PhoneFrame]::Round($menuButton, [int](12 * $dpiScale))
-        [VPhone.PhoneFrame]::Round($header, [int](28 * $dpiScale))
+        $menuButton.Left = $header.ClientSize.Width - $menuButton.Width - [int](8 * $dpiScale)
+        $subheading.Left = $heading.Right + [int](8 * $dpiScale)
+        [VPhone.PhoneFrame]::Round($menuButton, [int](8 * $dpiScale))
+        [VPhone.PhoneFrame]::Round($header, [int](18 * $dpiScale))
     }.GetNewClosure())
     $drag = {
         param($sender, $e)
@@ -1550,12 +1552,12 @@ public struct RECT { public int L, T, R, B; }
             $zoom.Text = '{0:P0}' -f ($view.ClientSize.Height * $factor / [double]$st.native[1])
         }
     }.GetNewClosure()
+    # Hidden MenuStrip keeps the framed window's shortcuts. The hamburger opens a drop-down instead.
     $frameMenu = New-Object Windows.Forms.MenuStrip
-    $frameMenu.Dock = 'None'; $frameMenu.AutoSize = $true
-    $frameMenu.Location = New-Object Drawing.Point([int](18 * $dpiScale), [int](72 * $dpiScale))
-    $frameMenu.BackColor = $dark; $frameMenu.ForeColor = [Drawing.Color]::White; $frameMenu.Font = $font
     $frameMenu.Visible = $false
-    [void]$header.Controls.Add($frameMenu)
+    $framePopup = New-Object Windows.Forms.ContextMenuStrip
+    $framePopup.ShowImageMargin = $false
+    $framePopup.BackColor = $dark; $framePopup.ForeColor = [Drawing.Color]::White; $framePopup.Font = $font
     $syncFrameMenu = {
         foreach ($item in @($mPhone, $mView, $mHelp)) {
             if ($st.framed) { [void]$frameMenu.Items.Add($item) }
@@ -1565,8 +1567,12 @@ public struct RECT { public int L, T, R, B; }
     & $syncFrameMenu
     if ($st.framed) { $f.MainMenuStrip = $frameMenu }
     $menuButton.Add_Click({
-        $frameMenu.Visible = -not $frameMenu.Visible
-        $header.Height = [int](($(if ($frameMenu.Visible) { 104 } else { 72 })) * $dpiScale)
+        if (-not $st.framed) { return }
+        foreach ($item in @($mPhone, $mView, $mHelp)) { [void]$framePopup.Items.Add($item) }
+        $framePopup.Show($menuButton, 0, $menuButton.Height)
+    }.GetNewClosure())
+    $framePopup.Add_Closed({
+        if ($st.framed) { foreach ($item in @($mPhone, $mView, $mHelp)) { [void]$frameMenu.Items.Add($item) } }
     }.GetNewClosure())
     foreach ($item in @($mPhone, $mView, $mHelp)) {
         $item.Add_DropDownOpened({ [void][VPhone.Win]::SetWindowPos($this.DropDown.Handle, [IntPtr]::Zero, 0, 0, 0, 0, 0x13) }.GetNewClosure())
@@ -1592,7 +1598,7 @@ public struct RECT { public int L, T, R, B; }
         $classicMode.Add_Click({
             if (-not $st.framed) { return }
             $r = & $frameRect; $scale = $view.ClientSize.Height * $r[3] / ([double]$r[5] * $st.native[1])
-            $st.framed = $false; $frame.Hide(); $frameMenu.Visible = $false; $header.Height = [int](72 * $dpiScale); & $showFrameChrome
+            $st.framed = $false; $frame.Hide(); $framePopup.Close(); & $showFrameChrome
             if ($st.adopt) { $st.adopt.Interval = 1000 }
             & $setScale $scale; & $syncFrameMenu; $f.MainMenuStrip = $menu
             & $place; & $saveWindow; & $refreshFrameMenu
@@ -1883,7 +1889,14 @@ public struct RECT { public int L, T, R, B; }
     $adopt.Add_Tick({
         if ($st.phone -ne [IntPtr]::Zero) {
             if (-not [VPhone.Win]::IsWindow($st.phone)) { $st.phone = [IntPtr]::Zero; $st.regionSize = $null; if ($frame) { $frame.Hide() }; $adopt.Interval = 100 }
-            elseif ($st.framed -and -not $frameMenu.Visible -and $f.WindowState -ne 'Minimized' -and [VPhone.Win]::GetForegroundWindow() -eq $st.phone) { & $place }
+            elseif ($st.framed -and $f.WindowState -ne 'Minimized') {
+                $fg = [VPhone.Win]::GetForegroundWindow()
+                if ($fg -eq $st.phone -or $fg -eq $f.Handle) {
+                    # Raise without moving or resizing: a full place on focus flashes the frame corners.
+                    [void][VPhone.Win]::SetWindowPos($st.phone, [IntPtr]::Zero, 0, 0, 0, 0, 0x13)
+                    if ($frame -and $frame.Visible) { [void][VPhone.Win]::SetWindowPos($frame.Handle, [IntPtr]::Zero, 0, 0, 0, 0, 0x13) }
+                }
+            }
             return
         }
         $q = if ($st.pid) { Get-Process -Id $st.pid -ErrorAction SilentlyContinue }

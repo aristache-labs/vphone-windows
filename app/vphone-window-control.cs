@@ -23,7 +23,7 @@ namespace VPhone {
                 if (previous != null) previous.Dispose();
             }
         }
-        int paintedWidth, paintedHeight, paintedAngle;
+        int paintedWidth, paintedHeight, paintedAngle, paintedX, paintedY;
         Bitmap paintedSource;
         [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; public POINT(int x, int y) { X = x; Y = y; } }
         [StructLayout(LayoutKind.Sequential)] struct SIZE { public int Width, Height; public SIZE(int w, int h) { Width = w; Height = h; } }
@@ -43,7 +43,10 @@ namespace VPhone {
             if (bounds.Width < 1 || bounds.Height < 1) return;
             if (paintedWidth == bounds.Width && paintedHeight == bounds.Height && paintedAngle == angle && paintedSource == source) {
                 if (!Visible) Show();
-                SetWindowPos(Handle, IntPtr.Zero, bounds.X, bounds.Y, bounds.Width, bounds.Height, 0x4010);
+                // Same picture: move only when the window actually moved, otherwise just keep it on top.
+                uint flags = (paintedX == bounds.X && paintedY == bounds.Y) ? 0x0013u : 0x4010u;
+                SetWindowPos(Handle, IntPtr.Zero, bounds.X, bounds.Y, bounds.Width, bounds.Height, flags);
+                paintedX = bounds.X; paintedY = bounds.Y;
                 return;
             }
             using (var picture = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppPArgb)) {
@@ -66,6 +69,7 @@ namespace VPhone {
             }
             if (!Visible) Show();
             paintedWidth = bounds.Width; paintedHeight = bounds.Height; paintedAngle = angle; paintedSource = source;
+            paintedX = bounds.X; paintedY = bounds.Y;
             SetWindowPos(Handle, IntPtr.Zero, bounds.X, bounds.Y, bounds.Width, bounds.Height, 0x4010);
         }
     }

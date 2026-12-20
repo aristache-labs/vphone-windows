@@ -53,7 +53,7 @@ iPad mini (iPadOS 27.0.1) can be made too; it was made and started once.
 - Battery level in the status bar, from an emulated battery that can be changed while running.
 - One window with an icon: iPhone 16 starts with a floating OpenFrames device frame around the
   live picture. A pill with the title and menu sits above the phone and a status pill below. The menu
-  button opens Phone, View and Help. Other models keep the classic window.
+  button opens a drop-down with Phone, View and Help. Other models keep the classic window.
   - **Phone** menu: Home (Ctrl+H), Lock / Wake (Ctrl+L), Set location..., Use this PC's location, Volume up (Ctrl+Up),
     Volume down (Ctrl+Down), Mute (Ctrl+M, Silent Mode), Screenshot (Ctrl+S), Open screenshot
     folder, Pause (Ctrl+P), Shut down.

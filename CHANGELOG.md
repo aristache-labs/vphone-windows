@@ -5,11 +5,12 @@
 ### Added
 
 - The iPhone 16 window uses a floating OpenFrames device frame by default, with a rounded title
-  pill above and a status pill below. The menu button opens Phone, View and Help. Six frame
-  colors are selectable. View > Classic window restores the previous window. The selected view
-  and color are saved.
-  Checked with a synthetic Windows picture window on 2026-12-20; a real iPhone boot and input
-  session have not yet been verified.
+  pill above and a status pill below. The menu button opens a drop-down with Phone, View and Help.
+  Six frame colors are selectable. View > Classic window restores the previous window. The selected
+  view and color are saved.
+  Checked with a booted iPhone 16 on 2026-12-20: the Home Screen drew inside the frame. The
+  compact title bar, the drop-down menu, and the frame fit after that menu change have not yet
+  been verified.
 
 ## 0.5.51 — 2026-12-20
 

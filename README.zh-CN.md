@@ -41,7 +41,7 @@ vphone-windows 是 [vphone-linux](https://github.com/YahiaAngelo/vphone-linux) �
 - 声音:iOS 通过 virtio 声卡出声。从 0.5.7 起在电脑这边放大 4 倍。
 - 用鼠标在窗口上触摸(点按、滑动、长按),以及键盘输入。
 - 状态栏电池电量:来自模拟的电池,运行中可以改电量和是否接电。
-- 一个带图标的窗口:iPhone 16 默认在实时画面周围显示悬浮的 OpenFrames 手机边框,上方是圆角标题和菜单栏,下方是圆角状态栏。点击菜单按钮可打开 Phone、View 和 Help。其他机型仍使用经典窗口。
+- 一个带图标的窗口:iPhone 16 默认在实时画面周围显示悬浮的 OpenFrames 手机边框,上方是圆角标题和菜单栏,下方是圆角状态栏。点击菜单按钮会打开含 Phone、View 和 Help 的下拉菜单。其他机型仍使用经典窗口。
   - **Phone** 菜单:Home(Ctrl+H)、Lock / Wake(锁屏/唤醒,Ctrl+L)、Volume up(音量加,Ctrl+Up)、Set location...(设置位置)、Use this PC's location(使用这台电脑的位置)、Volume down(音量减,Ctrl+Down)、Mute(静音模式,Ctrl+M)、Screenshot(截图,Ctrl+S)、Open screenshot folder(打开截图目录)、Pause(暂停/继续,Ctrl+P)、Shut down(关机)。
     **Phone > Auto-lock** 可选 Never(从不)、2 分钟、5 分钟。
   - **View** 菜单:Actual size(原始大小)、75%、50%、Fit to screen(适应屏幕)。窗口也可以拖动边框调整大小,画面跟着缩放。窗口打开时的大小会给屏幕留出一部分空间。
