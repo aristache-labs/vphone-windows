@@ -16,7 +16,7 @@ so stability and speed in use come first; making a phone gets fixes when reports
 Each milestone below is a version with a goal, a way to tell it is done, and a list of open
 tasks. Dates are not promised. Tick marks show what is done.
 
-## Where it stands (0.5.50, 2026-12-17)
+## Where it stands (0.5.51, 2026-12-20)
 
 What there is now, beside the numbers below (which are from 0.5.10 and were not measured again):
 
@@ -66,7 +66,7 @@ have, when a reporter has tried it. 0.5.x only: 0.6.0 waits for the owner's word
 | 0.5.42 | The window finds a running phone (released 2026-12-15) | After the window's helper process is killed while iOS keeps running, opening the phone again attaches to the running phone and shows its picture, without a restart |
 | 0.5.43 | Tweaks without a menu click (released 2026-12-15) | New phones get vphone-cli 2.20.0's components, which set `CS_ADHOC` themselves when a tweak loads, so **Fix tweak signatures** is needed only for older phones. Needs vphone-cli 2.20.0's guest files downloaded into the maker (asked first). Also: a tweak installed through Irisin's queue, the iPhone Duo, and why Choicy's page does not show in Settings |
 | 0.5.50 | Maker after a deleted environment; the two games looked into (released 2026-12-17) | The maker makes `vphone-make` again when its disk is gone (issue 53). ETPad and Phira got about a day each with an upload log and shader replacement; neither was fixed, and what was found is in [compatibility.md](compatibility.md#etpad-and-phira-what-was-found). Numbered 0.5.50 at the owner's request |
-| 0.5.51 | Small things from the issues | `VPHONE_RESTORE_TIMEOUT_SCALE` set on Windows reaches the gpu-driver step (issue 58; in `main` since 2026-12-20). **Phone > Use this PC's location** sets the phone's location once from Windows' location service when clicked, and says so when Windows has location turned off or refuses it (issue 57); nothing is set without the click. Checked on the test PC with a maps app |
+| 0.5.51 | Small things from the issues (released 2026-12-20) | `VPHONE_RESTORE_TIMEOUT_SCALE` set on Windows reaches the gpu-driver step (issue 58; in `main` since 2026-12-20). **Phone > Use this PC's location** sets the phone's location once from Windows' location service when clicked, and says so when Windows has location turned off or refuses it (issue 57); nothing is set without the click. Checked on the test PC with a maps app |
 | 0.5.52 | Making a phone on more PCs (new WSL tools archive) | The setup script stops at once, with the end of the log, when the SSH ramdisk's upload fails, instead of waiting 30 minutes (issue 56). Every restore in the creation takes `VPHONE_RESTORE_TIMEOUT_SCALE`, not only the gpu-driver step. Whatever the logs asked for in issues 56 and 58 show. An iPhone Duo with iOS 27.1, the device of both reports, made from nothing on the test PC with the new archive |
 | 0.5.53 | Flutter apps draw their colours | Block Drop's pieces and Grimoji's fire and rock tiles draw in colour instead of solid black, on NVIDIA. Both are Flutter apps, as is the app with purple blocks on an Intel Arc (issue 52), so this is likely one fault in how Flutter's Metal drawing is translated, not ETPad's. Same method as for ETPad: the shader-replacement and upload log first, then at most three days. If not fixed, what was found goes into [compatibility.md](compatibility.md) and the issue 52 reporter is asked to retry when it is |
 | 0.5.54 | A games table | The free, unencrypted games already tried (Foxwick, Block Drop, Grimoji, ClassiCube, OpenTTDPad, ETPad with its free data, the LÖVE template) and others their authors publish, played ten to fifteen minutes each with touch: what works, frame rate, crashes, sound. No App Store copies |
@@ -183,7 +183,8 @@ speed and games.
 | 0.5.42 | The window finds a running phone (released) | A new start finds a phone that runs without its window (its process killed) and opens a window around its picture, from `running.json` written at the phone's start. Checked on an iPhone 16 by killing the window's process |
 | 0.5.43 | Tweaks without a menu click (released) | New phones get vphone-cli 2.20.0's in-phone parts (the boot ROMs stay 2.17.1's); ElleKit and Choicy loaded on a new iPhone 16 without Fix tweak signatures. Irisin's queue, the iPhone Duo and Choicy's Settings page were not checked |
 | 0.5.50 | Maker after a deleted environment (released) | The maker removes and makes again a `vphone-make` whose disk is missing (issue 53). ETPad's black walls and Phira's letters were looked into and not fixed |
-| Next | See [Next versions](#next-versions-planned-2026-12-13) | Location from Windows; a new WSL tools archive for making phones; Flutter colours; a games table; a device-shaped window |
+| 0.5.51 | Location from Windows; a longer restore wait (released) | **Phone > Use this PC's location** (issue 57); `VPHONE_RESTORE_TIMEOUT_SCALE` reaches the gpu-driver step (issue 58). The phone's position matched Windows'; the click and a denied Windows setting were not tried |
+| Next | See [Next versions](#next-versions-planned-2026-12-13) | A new WSL tools archive for making phones; Flutter colours; a games table; a device-shaped window |
 | Later | Apple TV | Experiments first; see below |
 
 On 2026-12-08, 0.5.7 was put before faster creation: most recent reports are about phones that
