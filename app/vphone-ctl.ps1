@@ -60,7 +60,7 @@ function Invoke-VphonedHttp([string]$Method, [string]$Path, [string]$Body, [int]
     $file = $null; $ms = $null; $target = $null
     try {
         $c.NoDelay = $true
-        $pending = $c.BeginConnect('127.0.0.1', $Port, $null, $null)
+        $pending = $c.BeginConnect([Net.IPAddress]::Loopback, $Port, $null, $null)
         try {
             if (-not $pending.AsyncWaitHandle.WaitOne($TimeoutMs)) { throw 'connection timed out' }
             $c.EndConnect($pending)
@@ -68,17 +68,28 @@ function Invoke-VphonedHttp([string]$Method, [string]$Path, [string]$Body, [int]
         $s = $c.GetStream(); $s.ReadTimeout = $TimeoutMs; $s.WriteTimeout = $TimeoutMs
         $hello = [Text.Encoding]::ASCII.GetBytes("CONNECT 1339`n")
         $s.Write($hello, 0, $hello.Length)
-        $line = New-Object Text.StringBuilder
+        $rbuf = New-Object byte[] $(if ($Download) { 65536 } else { 8192 })
+        $hbuf = $rbuf; $hlen = 0; $nlPos = -1
         while ($true) {
-            $b = $s.ReadByte()
-            if ($b -lt 0) { throw 'the guest did not accept the connection (vphoned not up yet?)' }
-            if ($b -eq 10) { break }
-            [void]$line.Append([char]$b)
-            if ($line.Length -gt 65536) { throw 'bridge reply too large' }
+            $n = $s.Read($hbuf, $hlen, $hbuf.Length - $hlen)
+            if ($n -le 0) { throw 'the guest did not accept the connection (vphoned not up yet?)' }
+            $nlPos = [Array]::IndexOf($hbuf, [byte]10, $hlen, $n)
+            $hlen += $n
+            if ($nlPos -ge 0) { break }
+            if ($hlen -gt 65536) { throw 'bridge reply too large' }
+            if ($hlen -eq $hbuf.Length) {
+                $grown = New-Object byte[] ([Math]::Min(65540, $hbuf.Length * 2))
+                [Buffer]::BlockCopy($hbuf, 0, $grown, 0, $hlen)
+                $hbuf = $grown
+            }
         }
-        if (-not $line.ToString().StartsWith('OK')) { throw "bridge said: $line" }
+        if ($nlPos -gt 65536) { throw 'bridge reply too large' }
+        $bridgeReply = [Text.Encoding]::ASCII.GetString($hbuf, 0, $nlPos)
+        if (-not $bridgeReply.StartsWith('OK', [StringComparison]::Ordinal)) { throw "bridge said: $bridgeReply" }
+        $carryLen = $hlen - ($nlPos + 1)
+        if ($carryLen -gt 0) { [Buffer]::BlockCopy($hbuf, $nlPos + 1, $rbuf, 0, $carryLen) }
         $head = "$Method $Path HTTP/1.1`r`nHost: localhost`r`nConnection: close`r`n"
-        $data = [byte[]]@()
+        $data = $null
         if ($Upload) {
             $file = [IO.File]::OpenRead($Upload)
             $head += "Content-Type: application/octet-stream`r`nContent-Length: $($file.Length)`r`n"
@@ -87,10 +98,10 @@ function Invoke-VphonedHttp([string]$Method, [string]$Path, [string]$Body, [int]
             $head += "Content-Type: application/json`r`nContent-Length: $($data.Length)`r`n"
         }
         $req = [Text.Encoding]::ASCII.GetBytes($head + "`r`n")
-        $s.Write($req, 0, $req.Length)
         # Never half-close: vphoned drops a connection whose write side is shut.
         if ($file) {
-            $buf = New-Object byte[] (1024 * 1024)
+            $s.Write($req, 0, $req.Length)
+            $buf = New-Object byte[] ([int][Math]::Min(1048576, [Math]::Max(4096, $file.Length)))
             $sent = [long]0; $last = [Diagnostics.Stopwatch]::StartNew()
             while ($sent -lt $file.Length) {
                 $n = $file.Read($buf, 0, [int][math]::Min($buf.Length, $file.Length - $sent))
@@ -101,32 +112,82 @@ function Invoke-VphonedHttp([string]$Method, [string]$Path, [string]$Body, [int]
                 }
             }
             [Console]::Error.WriteLine("Uploaded $sent / $($file.Length) bytes")
-        } elseif ($data.Length) { $s.Write($data, 0, $data.Length) }
-        $head = New-Object Text.StringBuilder
-        while (-not $head.ToString().EndsWith("`r`n`r`n")) {
-            $b = $s.ReadByte()
-            if ($b -lt 0) { throw 'incomplete HTTP headers' }
-            [void]$head.Append([char]$b)
-            if ($head.Length -gt 65536) { throw 'HTTP headers too large' }
+        } elseif ($data -and $data.Length) {
+            $packet = New-Object byte[] ($req.Length + $data.Length)
+            [Buffer]::BlockCopy($req, 0, $packet, 0, $req.Length)
+            [Buffer]::BlockCopy($data, 0, $packet, $req.Length, $data.Length)
+            $s.Write($packet, 0, $packet.Length)
+        } else {
+            $s.Write($req, 0, $req.Length)
         }
-        $headers = $head.ToString()
+        $hbuf = $rbuf; $hlen = $carryLen; $hdrEnd = -1; $scanFrom = 3
+        while ($true) {
+            if ($hlen -ge 4) {
+                $idx = $scanFrom
+                while ($idx -lt $hlen) {
+                    $pos = [Array]::IndexOf($hbuf, [byte]10, $idx, $hlen - $idx)
+                    if ($pos -lt 0) { break }
+                    if ($pos -ge 3 -and $hbuf[$pos - 3] -eq 13 -and $hbuf[$pos - 2] -eq 10 -and $hbuf[$pos - 1] -eq 13) {
+                        $hdrEnd = $pos + 1; break
+                    }
+                    $idx = $pos + 1
+                }
+                if ($hdrEnd -ge 0) { break }
+                if ($hlen -gt 65536) { throw 'HTTP headers too large' }
+                $scanFrom = [Math]::Max(3, $hlen - 3)
+            }
+            if ($hlen -eq $hbuf.Length) {
+                $grown = New-Object byte[] ([Math]::Min(65540, $hbuf.Length * 2))
+                [Buffer]::BlockCopy($hbuf, 0, $grown, 0, $hlen)
+                $hbuf = $grown
+            }
+            $n = $s.Read($hbuf, $hlen, $hbuf.Length - $hlen)
+            if ($n -le 0) { throw 'incomplete HTTP headers' }
+            $hlen += $n
+        }
+        if ($hdrEnd -gt 65536) { throw 'HTTP headers too large' }
+        $headers = [Text.Encoding]::ASCII.GetString($hbuf, 0, $hdrEnd)
         if ($headers -notmatch '^HTTP/1\.[01] (\d{3})') { throw 'invalid HTTP reply' }
         $status = [int]$Matches[1]
         $lengths = [regex]::Matches($headers, '(?im)^Content-Length:\s*(\d+)\s*\r$')
         if ($lengths.Count -ne 1) { throw 'missing or invalid Content-Length' }
         $left = [long]$lengths[0].Groups[1].Value
         $ok = $status -ge 200 -and $status -lt 300
-        $ms = New-Object IO.MemoryStream
+        $extra = $hlen - $hdrEnd
+        $take = [int][Math]::Min([long]$extra, $left)
         # A file asked for goes to disk as it arrives; an error's text is kept in memory as usual.
-        if ($Download -and $ok) { $target = [IO.File]::Create($Download) }
-        $sink = if ($target) { $target } else { $ms }
-        $buf = New-Object byte[] 65536
-        while ($left -gt 0) {
-            $n = $s.Read($buf, 0, [int][math]::Min($buf.Length, $left))
-            if ($n -le 0) { throw 'incomplete HTTP body' }
-            $sink.Write($buf, 0, $n); $left -= $n
+        if ($Download -and $ok) {
+            $target = [IO.File]::Create($Download)
+            if ($take -gt 0) { $target.Write($hbuf, $hdrEnd, $take); $left -= $take }
+            while ($left -gt 0) {
+                $n = $s.Read($rbuf, 0, [int][math]::Min([long]$rbuf.Length, $left))
+                if ($n -le 0) { throw 'incomplete HTTP body' }
+                $target.Write($rbuf, 0, $n); $left -= $n
+            }
+            return ''
         }
-        $text = [Text.Encoding]::UTF8.GetString($ms.ToArray())
+        if ($left -eq $take) {
+            $text = if ($take -gt 0) { [Text.Encoding]::UTF8.GetString($hbuf, $hdrEnd, $take) } else { '' }
+        } elseif ($left -le 16777216) {
+            $bodyBuf = New-Object byte[] ([int]$left)
+            $pos = 0
+            if ($take -gt 0) { [Buffer]::BlockCopy($hbuf, $hdrEnd, $bodyBuf, 0, $take); $pos = $take; $left -= $take }
+            while ($left -gt 0) {
+                $n = $s.Read($bodyBuf, $pos, [int]$left)
+                if ($n -le 0) { throw 'incomplete HTTP body' }
+                $pos += $n; $left -= $n
+            }
+            $text = [Text.Encoding]::UTF8.GetString($bodyBuf, 0, $pos)
+        } else {
+            $ms = New-Object IO.MemoryStream
+            if ($take -gt 0) { $ms.Write($hbuf, $hdrEnd, $take); $left -= $take }
+            while ($left -gt 0) {
+                $n = $s.Read($rbuf, 0, [int][math]::Min([long]$rbuf.Length, $left))
+                if ($n -le 0) { throw 'incomplete HTTP body' }
+                $ms.Write($rbuf, 0, $n); $left -= $n
+            }
+            $text = [Text.Encoding]::UTF8.GetString($ms.GetBuffer(), 0, [int]$ms.Length)
+        }
         if (-not $ok) { throw (Format-VphonedError "HTTP ${status}: $text") }
         return $text
     } finally {
@@ -190,19 +251,101 @@ function Save-VphoneScreenshot([string]$Path) {
 # $false, and writes nothing, when the key is already there.
 function Add-VphoneGLESKey([string]$Path, [string]$Out) {
     $latin = [Text.Encoding]::GetEncoding(28591)
-    $bytes = [IO.File]::ReadAllBytes($Path)
-    $t = $latin.GetString($bytes)
     $o = [StringComparison]::Ordinal
     $key = '<key>IOClass</key>'; $value = '<string>AppleParavirtGPU</string>'
+    $keyBytes = [Text.Encoding]::ASCII.GetBytes($key)
+    $valBytes = [Text.Encoding]::ASCII.GetBytes($value)
+    $valLen = $valBytes.Length; $keyLen = $keyBytes.Length
     $hits = New-Object Collections.ArrayList
-    for ($at = $t.IndexOf($value, $o); $at -ge 0; $at = $t.IndexOf($value, $at + 1, $o)) {
-        $k = $at
-        while ($k -gt 0 -and " `t`r`n".IndexOf($t[$k - 1]) -ge 0) { $k-- }
-        if ($k -ge $key.Length -and [string]::CompareOrdinal($t, $k - $key.Length, $key, 0, $key.Length) -eq 0) { [void]$hits.Add(@(($k - $key.Length), $at)) }
-    }
-    if ($hits.Count -ne 1) { throw "the kernel file has $($hits.Count) driver entries for the paravirtual GPU, not one" }
-    $keyAt = [int]$hits[0][0]; $valueEnd = [int]$hits[0][1] + $value.Length
-    $open = $t.LastIndexOf('<dict>', $keyAt, $o); $close = $t.IndexOf('</dict>', $valueEnd, $o)
+    $fs = New-Object IO.FileStream($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read, 1048576, [IO.FileOptions]::SequentialScan)
+    try {
+        $fileLen = $fs.Length
+        $chunkSize = 1048576
+        $overlap = $valLen - 1
+        $buf = New-Object byte[] ($chunkSize + $overlap)
+        $carry = 0; $fileOffset = [long]0
+        while ($true) {
+            $n = $fs.Read($buf, $carry, $chunkSize)
+            if ($n -le 0) { break }
+            $total = $carry + $n
+            $scanEnd = $total - $valLen
+            $idx = 0
+            while ($idx -le $scanEnd) {
+                $pos = [Array]::IndexOf($buf, [byte]60, $idx, $scanEnd - $idx + 1)
+                if ($pos -lt 0) { break }
+                if ($buf[$pos + 8] -eq 65 -and $buf[$pos + 21] -eq 71) {
+                    $same = $true
+                    for ($m = 1; $m -lt $valLen; $m++) {
+                        if ($buf[$pos + $m] -ne $valBytes[$m]) { $same = $false; break }
+                    }
+                    if ($same) {
+                        $absVal = $fileOffset - $carry + $pos
+                        $k = $pos
+                        if ($k -ge $keyLen + 64) {
+                            while ($k -gt 0 -and ($buf[$k - 1] -eq 32 -or $buf[$k - 1] -eq 9 -or $buf[$k - 1] -eq 13 -or $buf[$k - 1] -eq 10)) { $k-- }
+                            if ($k -ge $keyLen) {
+                                $km = $true
+                                for ($m = 0; $m -lt $keyLen; $m++) { if ($buf[$k - $keyLen + $m] -ne $keyBytes[$m]) { $km = $false; break } }
+                                if ($km) { [void]$hits.Add(@(($fileOffset - $carry + $k - $keyLen), $absVal)) }
+                            }
+                        } else {
+                            # Near chunk start: inspect bytes directly before $absVal from file.
+                            $savedPos = $fs.Position
+                            $preStart = [Math]::Max([long]0, $absVal - 4096)
+                            $preLen = [int]($absVal - $preStart)
+                            $pre = New-Object byte[] $preLen
+                            [void]$fs.Seek($preStart, 'Begin')
+                            $gotPre = 0
+                            while ($gotPre -lt $preLen) {
+                                $rn = $fs.Read($pre, $gotPre, $preLen - $gotPre)
+                                if ($rn -le 0) { break }
+                                $gotPre += $rn
+                            }
+                            [void]$fs.Seek($savedPos, 'Begin')
+                            $pk = $gotPre
+                            while ($pk -gt 0 -and ($pre[$pk - 1] -eq 32 -or $pre[$pk - 1] -eq 9 -or $pre[$pk - 1] -eq 13 -or $pre[$pk - 1] -eq 10)) { $pk-- }
+                            if ($pk -ge $keyLen) {
+                                $km = $true
+                                for ($m = 0; $m -lt $keyLen; $m++) { if ($pre[$pk - $keyLen + $m] -ne $keyBytes[$m]) { $km = $false; break } }
+                                if ($km) { [void]$hits.Add(@(($preStart + $pk - $keyLen), $absVal)) }
+                            }
+                        }
+                    }
+                }
+                $idx = $pos + 1
+            }
+            $fileOffset += $n
+            if ($total -gt $overlap) {
+                [Buffer]::BlockCopy($buf, $total - $overlap, $buf, 0, $overlap)
+                $carry = $overlap
+            } else {
+                $carry = $total
+            }
+        }
+        if ($hits.Count -ne 1) { throw "the kernel file has $($hits.Count) driver entries for the paravirtual GPU, not one" }
+        $absKeyAt = [long]$hits[0][0]; $absValueEnd = [long]$hits[0][1] + $valLen
+        $winPad = [long]65536
+        $t = ''; $winStart = [long]0; $keyAt = 0; $valueEnd = 0; $open = -1; $close = -1; $end = -1
+        while ($true) {
+            $winStart = [Math]::Max([long]0, $absKeyAt - $winPad)
+            $winEnd = [Math]::Min($fileLen, $absValueEnd + $winPad)
+            $winLen = [int]($winEnd - $winStart)
+            $winBytes = New-Object byte[] $winLen
+            [void]$fs.Seek($winStart, 'Begin')
+            $gotWin = 0
+            while ($gotWin -lt $winLen) {
+                $rn = $fs.Read($winBytes, $gotWin, $winLen - $gotWin)
+                if ($rn -le 0) { break }
+                $gotWin += $rn
+            }
+            $t = $latin.GetString($winBytes, 0, $gotWin)
+            $keyAt = [int]($absKeyAt - $winStart); $valueEnd = [int]($absValueEnd - $winStart)
+            $open = $t.LastIndexOf('<dict>', $keyAt, $o); $close = $t.IndexOf('</dict>', $valueEnd, $o)
+            $end = $t.IndexOf('</plist>', $valueEnd, $o)
+            if (($open -ge 0 -and $close -ge 0 -and $end -ge 0) -or ($winStart -eq 0 -and $winEnd -eq $fileLen)) { break }
+            $winPad *= 4
+        }
+    } finally { $fs.Dispose() }
     if ($open -lt 0 -or $close -lt 0) { throw 'the paravirtual GPU entry is not inside a dictionary' }
     $entry = $t.Substring($open, $close - $open)
     if ($entry.IndexOf('<dict>', 6, $o) -ge 0) { throw 'the paravirtual GPU entry is not a plain list of keys' }
@@ -211,7 +354,7 @@ function Add-VphoneGLESKey([string]$Path, [string]$Out) {
     $lineStart = $keyAt
     while ($lineStart -gt $open -and "`t ".IndexOf($t[$lineStart - 1]) -ge 0) { $lineStart-- }
     $lineEnd = $t.IndexOf("`n", $valueEnd, $o)
-    if ($t[$lineStart - 1] -ne "`n" -or $lineEnd -lt 0 -or $t.Substring($valueEnd, $lineEnd - $valueEnd).Trim()) { throw 'the IOClass key and its value are not one line each' }
+    if ($lineStart -le 0 -or $t[$lineStart - 1] -ne "`n" -or $lineEnd -lt 0 -or $t.Substring($valueEnd, $lineEnd - $valueEnd).Trim()) { throw 'the IOClass key and its value are not one line each' }
     $indent = $t.Substring($lineStart, $keyAt - $lineStart)
     $insert = $indent + "<key>IOGLESBundleName</key>`n" + $indent + "<string>AppleMetalGLRenderer</string>`n"
     # Room for the new lines: leading tabs and spaces of the lines after them, which only stand
@@ -231,8 +374,14 @@ function Add-VphoneGLESKey([string]$Path, [string]$Out) {
     }
     $patch = $latin.GetBytes($insert + $lines.ToString())
     if ($patch.Length -ne $pos - $lineEnd - 1) { throw 'the changed part does not have the size of the part it replaces' }
-    [Array]::Copy($patch, 0, $bytes, $lineEnd + 1, $patch.Length)
-    [IO.File]::WriteAllBytes($Out, $bytes)
+    if ([IO.Path]::GetFullPath($Path) -ine [IO.Path]::GetFullPath($Out)) {
+        [IO.File]::Copy($Path, $Out, $true)
+    }
+    $outStream = New-Object IO.FileStream($Out, 'Open', 'Write', 'None')
+    try {
+        [void]$outStream.Seek($winStart + $lineEnd + 1, 'Begin')
+        $outStream.Write($patch, 0, $patch.Length)
+    } finally { $outStream.Dispose() }
     return $true
 }
 # The running phone's installed kernel file gets the key; the kernel as it was stays beside it as
@@ -258,8 +407,10 @@ function Enable-VphoneGLES {
         [void](Invoke-VphonedHttp 'GET' (& $url "$dir/kernelcache.new") $null 300000 $null $back)
         $sha = [Security.Cryptography.SHA256]::Create()
         try {
-            $a = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($new)))
-            $b = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($back)))
+            $sNew = [IO.File]::OpenRead($new)
+            try { $a = [BitConverter]::ToString($sha.ComputeHash($sNew)) } finally { $sNew.Dispose() }
+            $sBack = [IO.File]::OpenRead($back)
+            try { $b = [BitConverter]::ToString($sha.ComputeHash($sBack)) } finally { $sBack.Dispose() }
         } finally { $sha.Dispose() }
         if ($a -ne $b) {
             try { [void](Invoke-Vphoned 'files.remove' @{ path = "$dir/kernelcache.new" } 60000) } catch {}
@@ -281,8 +432,10 @@ function Enable-VphoneGLES {
 # Query, stop or continue the virtual phone through QEMU's own control port.
 function Invoke-Qmp([string]$Command) {
     $c = New-Object Net.Sockets.TcpClient
+    $in = $null; $out = $null
     try {
-        $c.Connect('127.0.0.1', $Qmp)
+        $c.NoDelay = $true
+        $c.Connect([Net.IPAddress]::Loopback, $Qmp)
         $s = $c.GetStream(); $s.ReadTimeout = 5000
         $in = New-Object IO.StreamReader($s); $out = New-Object IO.StreamWriter($s); $out.AutoFlush = $true
         [void]$in.ReadLine()
@@ -298,7 +451,7 @@ function Invoke-Qmp([string]$Command) {
             $reply = $r.return
         }
         return $reply
-    } finally { $c.Close() }
+    } finally { if ($out) { $out.Dispose() }; if ($in) { $in.Dispose() }; $c.Close() }
 }
 
 # Phone > Jailbreak > Open SSH: reach a jailbroken phone's SSH server from this PC. The phone is
@@ -315,9 +468,10 @@ function Enable-VphoneSsh([string]$Alias) {
     if (-not $ssh -or -not $keygen) { throw "Windows' OpenSSH client is not installed (Settings > System > Optional features > OpenSSH Client)" }
 
     $c = New-Object Net.Sockets.TcpClient
-    $sshPort = 0
+    $sshPort = 0; $in = $null; $out = $null
     try {
-        $c.Connect('127.0.0.1', $Qmp)
+        $c.NoDelay = $true
+        $c.Connect([Net.IPAddress]::Loopback, $Qmp)
         $s = $c.GetStream(); $s.ReadTimeout = 10000
         $in = New-Object IO.StreamReader($s); $out = New-Object IO.StreamWriter($s); $out.AutoFlush = $true
         [void]$in.ReadLine()
@@ -344,7 +498,7 @@ function Enable-VphoneSsh([string]$Alias) {
             }
             if (-not $sshPort) { throw 'no free port from 2222 to 2241 on this PC' }
         }
-    } finally { $c.Close() }
+    } finally { if ($out) { $out.Dispose() }; if ($in) { $in.Dispose() }; $c.Close() }
 
     # QEMU takes the connection either way; only the phone's own server sends an SSH banner.
     $banner = ''
@@ -430,13 +584,17 @@ function Get-VphoneAdhocFixes([string]$Path) {
     } elseif ([BitConverter]::ToUInt32($head, 0) -eq 4277009103) { $slices = @([long]0) }
     else { return , $fixes }
     foreach ($s in $slices) {
-        $h = Read-VphoneBytes $Path $s 32
+        if ($s -ge 0 -and ($s + 32) -le $head.Length) {
+            $h = New-Object byte[] 32; [Buffer]::BlockCopy($head, [int]$s, $h, 0, 32)
+        } else { $h = Read-VphoneBytes $Path $s 32 }
         if ($h.Length -lt 32 -or [BitConverter]::ToUInt32($h, 0) -ne 4277009103) { continue }
         $type = [BitConverter]::ToUInt32($h, 12)
         if ($type -ne 6 -and $type -ne 8) { continue }  # MH_DYLIB, MH_BUNDLE; executables keep theirs
         $ncmds = [BitConverter]::ToUInt32($h, 16); $size = [BitConverter]::ToUInt32($h, 20)
         if ($size -gt 1MB) { continue }
-        $cmds = Read-VphoneBytes $Path ($s + 32) $size
+        if ($s -ge 0 -and ($s + 32 + $size) -le $head.Length) {
+            $cmds = New-Object byte[] ([int]$size); [Buffer]::BlockCopy($head, [int]($s + 32), $cmds, 0, [int]$size)
+        } else { $cmds = Read-VphoneBytes $Path ($s + 32) $size }
         $p = 0; $sigOff = [long]-1; $sigLen = [long]0
         for ($c = 0; $c -lt $ncmds -and $p + 16 -le $cmds.Length; $c++) {
             $cmd = [BitConverter]::ToUInt32($cmds, $p); $len = [BitConverter]::ToUInt32($cmds, $p + 4)
@@ -445,7 +603,9 @@ function Get-VphoneAdhocFixes([string]$Path) {
             $p += $len
         }
         if ($sigOff -lt 0 -or $sigLen -lt 12 -or $sigLen -gt 8MB) { continue }
-        $sig = Read-VphoneBytes $Path ($s + $sigOff) $sigLen
+        if ($s -ge 0 -and ($s + $sigOff + $sigLen) -le $head.Length) {
+            $sig = New-Object byte[] ([int]$sigLen); [Buffer]::BlockCopy($head, [int]($s + $sigOff), $sig, 0, [int]$sigLen)
+        } else { $sig = Read-VphoneBytes $Path ($s + $sigOff) $sigLen }
         if ($sig.Length -lt 12 -or (Get-BigEndian32 $sig 0) -ne 4208856256) { continue }  # embedded signature
         $count = Get-BigEndian32 $sig 8
         $cms = $false; $dirs = @()
@@ -471,12 +631,20 @@ function Repair-VphoneTweakSignatures {
     $lists = @{}
     $entry = {
         param([string]$path)
-        $dir = $path.Substring(0, $path.LastIndexOf('/'))
+        $slash = $path.LastIndexOf('/')
+        $dir = $path.Substring(0, $slash)
         if (-not $lists.ContainsKey($dir)) {
-            try { $lists[$dir] = @((Invoke-Vphoned 'files.list' @{ path = $dir } 60000).entries) } catch { $lists[$dir] = @() }
+            $map = New-Object 'Collections.Generic.Dictionary[string, object]' ([StringComparer]::Ordinal)
+            try {
+                foreach ($item in @((Invoke-Vphoned 'files.list' @{ path = $dir } 60000).entries)) {
+                    if ($item -and $item.name -and -not $map.ContainsKey([string]$item.name)) { $map[[string]$item.name] = $item }
+                }
+            } catch { }
+            $lists[$dir] = $map
         }
-        $name = $path.Substring($path.LastIndexOf('/') + 1)
-        @($lists[$dir] | Where-Object { $_.name -ceq $name })[0]
+        $name = $path.Substring($slash + 1)
+        $hit = $null
+        if ($lists[$dir].TryGetValue($name, [ref]$hit)) { return $hit }
     }
     $paths = New-Object Collections.Generic.List[string]
     $r = Invoke-Vphoned 'files.find' @{ root = $root; pattern = '.dylib'; limit = 1000 } 120000
@@ -506,13 +674,17 @@ function Repair-VphoneTweakSignatures {
                 $url = '/v1/files/content?path='
                 $local = Join-Path $work 'file'
                 [void](Invoke-VphonedHttp 'GET' ($url + [Uri]::EscapeDataString($path)) $null 120000 $null $local)
-                $bytes = [IO.File]::ReadAllBytes($local)
-                foreach ($x in $fixes) {
-                    $at = [long]$x[0]; $v = [long]$x[1]
-                    $bytes[$at] = [byte](($v -shr 24) -band 255); $bytes[$at + 1] = [byte](($v -shr 16) -band 255)
-                    $bytes[$at + 2] = [byte](($v -shr 8) -band 255); $bytes[$at + 3] = [byte]($v -band 255)
-                }
-                [IO.File]::WriteAllBytes($local, $bytes)
+                $patchStream = New-Object IO.FileStream($local, 'Open', 'ReadWrite', 'None')
+                try {
+                    $word = New-Object byte[] 4
+                    foreach ($x in $fixes) {
+                        $at = [long]$x[0]; $v = [long]$x[1]
+                        $word[0] = [byte](($v -shr 24) -band 255); $word[1] = [byte](($v -shr 16) -band 255)
+                        $word[2] = [byte](($v -shr 8) -band 255); $word[3] = [byte]($v -band 255)
+                        [void]$patchStream.Seek($at, 'Begin')
+                        $patchStream.Write($word, 0, 4)
+                    }
+                } finally { $patchStream.Dispose() }
                 $new = "$path.adhoc-new"; $old = "$path.cmsless"
                 [void](Invoke-VphonedHttp 'PUT' ($url + [Uri]::EscapeDataString($new)) $null 120000 $local)
                 [void](Invoke-Vphoned 'files.chown' @{ path = $new; owner = '0:0' })
@@ -574,10 +746,81 @@ function Test-RecoveryMode([string]$Folder) {
     $path = Join-Path $Folder 'serial.log'
     if (-not [IO.File]::Exists($path)) { return $false }
     $s = New-Object IO.FileStream($path, 'Open', 'Read', 'ReadWrite, Delete')
+    $sr = $null
     try {
         [void]$s.Seek(-[math]::Min($s.Length, 4096), 'End')
-        return (New-Object IO.StreamReader($s)).ReadToEnd().Contains('Entering recovery mode')
-    } finally { $s.Dispose() }
+        $sr = New-Object IO.StreamReader($s)
+        return $sr.ReadToEnd().Contains('Entering recovery mode')
+    } finally { if ($sr) { $sr.Dispose() }; $s.Dispose() }
+}
+
+# What the window asks iOS every few seconds (compiled once in the background RunspacePool).
+function Invoke-VphonePoll($p) {
+    $a = @{ ready = $p.ready; first = $false; setup = $p.setup; unlock = $p.unlock; locked = $null; text = $null; recovery = $false; fold = $null }
+    if (-not $p.ready) {
+        try { $a.ready = (Invoke-VphonedHttp 'GET' '/v1/health' $null 5000 | ConvertFrom-Json).status -eq 'ok' } catch {}
+        if ($a.ready) { $a.first = $true; $a.setup = 1; $a.unlock = 10 }
+        elseif ($p.folder) { try { $a.recovery = Test-RecoveryMode $p.folder } catch {} }
+        return $a
+    }
+    if ($p.first) {
+        try { [void](Sync-VphoneClock) } catch {}
+        # A phone made with 0.5.36 or later has its OpenGL ES key put in here, at its first start:
+        # the maker leaves it out of the kernel the SSH ramdisk starts (vphone-linux create-vm.sh,
+        # defer_gles) and leaves .opengles-pending. It takes effect at the next start.
+        $pending = $(if ($p.folder) { Join-Path $p.folder '.opengles-pending' })
+        if ($pending -and (Test-Path -LiteralPath $pending)) {
+            try {
+                $a.text = [string](Enable-VphoneGLES)
+                Remove-Item -LiteralPath $pending -Force
+            } catch { $a.text = "OpenGL ES was not turned on: $_. Use Phone > Turn on OpenGL ES..." }
+        }
+        # iOS kills an app that takes too long to draw its first screen. Emulated, heavy apps do, so
+        # give them ten times as long. SpringBoard reads this when it next starts.
+        try {
+            $scale = Invoke-Vphoned 'settings.get' @{ domain = 'com.apple.springboard'; key = 'FBLaunchWatchdogScale' }
+            if (-not $scale.exists) { [void](Invoke-Vphoned 'settings.set' @{ domain = 'com.apple.springboard'; key = 'FBLaunchWatchdogScale'; value = 10; type = 'float' }) }
+        } catch {}
+    }
+    # A new phone folder has never been started (that is left to Windows), so it shows iOS's setup
+    # assistant: wait for iOS to finish preparing its data, then skip the assistant once.
+    if ($p.askSetup) {
+        try {
+            $su = Invoke-Vphoned 'setup.status' @{} 20000
+            if ($su.setup_done -or -not $su.pending) { $a.setup = 0 }
+            elseif ($su.data_migration_done) {
+                [void](Invoke-Vphoned 'setup.skip' @{ force = $true } 60000)
+                $a.setup = 0; $a.unlock = 20
+                $a.text = 'First start finished'
+            } else {
+                $a.text = 'First start: iOS is preparing its data (20 minutes or more)'
+                # iOS's own log says when a write to its disk waited for seconds. The cause can be the
+                # PC's drive or the emulator itself running slowly (one report: a fast NVMe drive,
+                # idle, with waits up to 17 s), so the text names the symptom, not a cause.
+                try {
+                    $in = New-Object IO.FileStream((Join-Path $p.folder 'serial.log'), 'Open', 'Read', 'ReadWrite')
+                    $sr = $null
+                    try {
+                        if ($in.Length -gt 262144) { [void]$in.Seek(-262144, 'End') }
+                        $sr = New-Object IO.StreamReader($in)
+                        $tail = $sr.ReadToEnd()
+                    } finally { if ($sr) { $sr.Dispose() }; $in.Dispose() }
+                    $worst = 0
+                    foreach ($m in [regex]::Matches($tail, 'tx_flush:\d+: \S+ tx xid \d+ took (\d+) us')) { $us = [long]$m.Groups[1].Value; if ($us -gt $worst) { $worst = $us } }
+                    if ($worst -ge 3000000) { $a.text = ('First start: iOS is running very slowly on this PC (a disk write waited {0:N0} s). This can take hours' -f ($worst / 1000000)) }
+                } catch {}
+            }
+        } catch {}
+    }
+    if ($a.unlock -gt 0) {
+        $a.unlock--
+        try { if (-not (Invoke-Vphoned 'screen.unlock' @{} 20000).locked) { $a.unlock = 0 } } catch {}
+    } elseif ($p.askLocked -and $a.setup -ne 1) {
+        try { $a.locked = [bool](Invoke-Vphoned 'notify.state' @{ name = 'com.apple.springboard.lockstate' } 10000).state } catch {}
+    }
+    if ($p.askFold) { try { $a.fold = Get-VphoneFold } catch {} }
+    if ($p.askClock) { try { [void](Sync-VphoneClock) } catch {} }
+    return $a
 }
 
 function Get-VphoneApps {
@@ -628,10 +871,13 @@ function Show-VphoneApps($Owner, $Found, $Later) {
     $showSystem = New-Object Windows.Forms.CheckBox
     $showSystem.Text = 'Show system apps'; $showSystem.AutoSize = $true
     $refresh = {
-        $list.Items.Clear()
-        foreach ($app in $rows) {
-            if ($showSystem.Checked -or -not $app.vphone_system) { [void]$list.Items.Add($app) }
-        }
+        $list.BeginUpdate()
+        try {
+            $list.Items.Clear()
+            foreach ($app in $rows) {
+                if ($showSystem.Checked -or -not $app.vphone_system) { [void]$list.Items.Add($app) }
+            }
+        } finally { $list.EndUpdate() }
     }.GetNewClosure()
     $showSystem.Add_CheckedChanged($refresh)
     & $refresh
@@ -680,31 +926,49 @@ function Show-VphoneShell([switch]$Wait) {
     # size that window has. It stays a window of its own (not a child) so that neither process
     # ever waits on the other.
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-    Add-Type -Namespace VPhone -Name Win -MemberDefinition @'
-[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
-[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string id);
-[DllImport("user32.dll", EntryPoint = "SendMessageW")] public static extern IntPtr SendMessage(IntPtr h, int m, IntPtr w, IntPtr l);
-[DllImport("user32.dll")] public static extern bool ReleaseCapture();
-[DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
-[DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
-[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-[DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int hh, bool repaint);
-[DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int cmd);
-[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
-[DllImport("gdi32.dll")] public static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int ellipseWidth, int ellipseHeight);
-[DllImport("user32.dll")] public static extern int SetWindowRgn(IntPtr h, IntPtr region, bool redraw);
-[DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
-[DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] public static extern IntPtr SetWindowLongPtr(IntPtr h, int i, IntPtr v);
-public struct RECT { public int L, T, R, B; }
+    if (-not ('VPhone.ControlNotifier' -as [type])) {
+        $controlSource = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'vphone-window-control.cs'))
+        $shellTypes = @'
+namespace VPhone {
+    public static class Win {
+        [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string id);
+        [DllImport("user32.dll", EntryPoint = "SendMessageW")] public static extern IntPtr SendMessage(IntPtr h, int m, IntPtr w, IntPtr l);
+        [DllImport("user32.dll")] public static extern bool ReleaseCapture();
+        [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
+        [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+        [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int hh, bool repaint);
+        [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int cmd);
+        [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
+        [DllImport("gdi32.dll")] public static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int ellipseWidth, int ellipseHeight);
+        [DllImport("user32.dll")] public static extern int SetWindowRgn(IntPtr h, IntPtr region, bool redraw);
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] public static extern IntPtr SetWindowLongPtr(IntPtr h, int i, IntPtr v);
+        public struct RECT { public int L, T, R, B; }
+    }
+    public sealed class ControlNotifier : System.Windows.Forms.NativeWindow {
+        readonly int message;
+        public event EventHandler Notified;
+        public ControlNotifier(int msg) { message = msg; }
+        public void Attach(IntPtr handle) { if (Handle != IntPtr.Zero) ReleaseHandle(); if (handle != IntPtr.Zero) AssignHandle(handle); }
+        public void Detach() { if (Handle != IntPtr.Zero) ReleaseHandle(); }
+        protected override void WndProc(ref System.Windows.Forms.Message m) {
+            if (m.Msg == message) { var h = Notified; if (h != null) h(this, EventArgs.Empty); return; }
+            base.WndProc(ref m);
+        }
+    }
+}
 '@
+        Add-Type -TypeDefinition ($controlSource + "`r`n" + $shellTypes) -ReferencedAssemblies System.Windows.Forms, System.Drawing
+    }
     [void][VPhone.Win]::SetProcessDPIAware()
-    Add-Type -Path (Join-Path $PSScriptRoot 'vphone-window-control.cs') -ReferencedAssemblies 'System.Windows.Forms', 'System.Drawing'
     # Its own taskbar button and icon, not PowerShell's.
     [void][VPhone.Win]::SetCurrentProcessExplicitAppUserModelID('AtomSprout.vphone-windows')
     [Windows.Forms.Application]::EnableVisualStyles()
 
     # ready: iOS answers. unlock: unlock attempts left after boot. native: the picture's own size.
-    $st = @{ phone = [IntPtr]::Zero; ready = (-not $Wait); unlock = 0; native = @(860, 1864); closing = $false; pid = $QemuPid }
+    $st = @{ phone = [IntPtr]::Zero; ready = (-not $Wait); unlock = 0; native = @(860, 1864); closing = $false; pid = $QemuPid; proc = $null }
     # Which phone this is, from its folder, and the size of its picture.
     $info = if ($VM) { Get-PhoneInfo $VM } else { $null }
     if ($VM -and (Test-Path -LiteralPath (Join-Path $VM 'gfx-res')) -and (Get-Content -LiteralPath (Join-Path $VM 'gfx-res') -Raw) -match '^\s*(\d+)x(\d+)') {
@@ -769,7 +1033,7 @@ public struct RECT { public int L, T, R, B; }
     # picked up by the timer below, so a slow network never holds up the window.
     $verFile = Join-Path $PSScriptRoot 'VERSION'
     $version = if (Test-Path -LiteralPath $verFile) { (Get-Content -LiteralPath $verFile -Raw).Trim() } else { '' }
-    $st.check = $null; $st.asked = $false
+    $st.check = $null; $st.wc = $null; $st.asked = $false
     $checkNow = {
         param([bool]$asked)
         # A check is already on its way (the one made when the window opened): a click on
@@ -779,12 +1043,14 @@ public struct RECT { public int L, T, R, B; }
             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
             $wc = New-Object Net.WebClient
             $wc.Headers['User-Agent'] = 'vphone-windows'
+            $st.wc = $wc
             $st.asked = $asked
             $st.check = $wc.DownloadStringTaskAsync('https://api.github.com/repos/atomsprout/vphone-windows/releases/latest')
-        } catch { $st.check = $null }
+        } catch { if ($st.wc) { $st.wc.Dispose(); $st.wc = $null }; $st.check = $null }
     }.GetNewClosure()
     $checkDone = {
         $task = $st.check; $st.check = $null
+        if ($st.wc) { $st.wc.Dispose(); $st.wc = $null }
         $latest = ''
         if ($task.Status -eq 'RanToCompletion') {
             try { $latest = ([string]($task.Result | ConvertFrom-Json).tag_name).TrimStart('v') } catch {}
@@ -919,13 +1185,14 @@ public struct RECT { public int L, T, R, B; }
     # meanwhile. $later runs $what there (its own text, so it sees only its arguments and the
     # functions below), then calls $then here with the result and, if it failed, the reason.
     $iss = [Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
-    foreach ($name in 'Format-VphonedError', 'Invoke-VphonedHttp', 'Invoke-Vphoned', 'Save-VphoneScreenshot', 'Sync-VphoneClock', 'Get-VphoneApps', 'Invoke-Qmp', 'Get-VphoneFold', 'Switch-VphoneFold', 'Switch-SilentMode', 'Add-VphoneGLESKey', 'Enable-VphoneGLES', 'Enable-VphoneSsh', 'Read-VphoneBytes', 'Get-BigEndian32', 'Get-VphoneAdhocFixes', 'Repair-VphoneTweakSignatures', 'Test-RecoveryMode') {
+    foreach ($name in 'Format-VphonedError', 'Invoke-VphonedHttp', 'Invoke-Vphoned', 'Save-VphoneScreenshot', 'Sync-VphoneClock', 'Get-VphoneApps', 'Invoke-Qmp', 'Get-VphoneFold', 'Switch-VphoneFold', 'Switch-SilentMode', 'Add-VphoneGLESKey', 'Enable-VphoneGLES', 'Enable-VphoneSsh', 'Read-VphoneBytes', 'Get-BigEndian32', 'Get-VphoneAdhocFixes', 'Repair-VphoneTweakSignatures', 'Test-RecoveryMode', 'Invoke-VphonePoll') {
         $iss.Commands.Add((New-Object Management.Automation.Runspaces.SessionStateFunctionEntry($name, (Get-Item "function:$name").Definition)))
     }
     foreach ($v in @(@('Port', $Port), @('Qmp', $Qmp), @('ErrorActionPreference', 'Stop'))) {
         $iss.Variables.Add((New-Object Management.Automation.Runspaces.SessionStateVariableEntry($v[0], $v[1], '')))
     }
     $pool = [Management.Automation.Runspaces.RunspaceFactory]::CreateRunspacePool($iss)
+    $pool.CleanupInterval = [TimeSpan]::FromSeconds(30)
     [void]$pool.SetMaxRunspaces(4); $pool.Open()
     $jobs = New-Object Collections.ArrayList
     $work = New-Object Windows.Forms.Timer
@@ -947,9 +1214,9 @@ public struct RECT { public int L, T, R, B; }
         if (-not $jobs.Count) { $work.Stop() }
     }.GetNewClosure())
     $later = {
-        param([scriptblock]$what, $with, [scriptblock]$then)
+        param($what, $with, [scriptblock]$then)
         $ps = [PowerShell]::Create(); $ps.RunspacePool = $pool
-        [void]$ps.AddScript($what.ToString())
+        if ($what -is [string]) { [void]$ps.AddCommand($what) } else { [void]$ps.AddScript($what.ToString()) }
         foreach ($a in @($with)) { if ($null -ne $a) { [void]$ps.AddArgument($a) } }
         [void]$jobs.Add(@{ ps = $ps; wait = $ps.BeginInvoke(); then = $then })
         $work.Start()
@@ -1681,7 +1948,7 @@ public struct RECT { public int L, T, R, B; }
         [void]$mView.DropDownItems.Add($colors)
         & $refreshFrameMenu
     }
-    $controlTimer = New-Object Windows.Forms.Timer; $controlTimer.Interval = 30
+    $controlTimer = New-Object Windows.Forms.Timer; $controlTimer.Interval = 15
     $controlTimer.Add_Tick({
         if (-not $st.control) { return }
         $line = $null
@@ -1716,14 +1983,33 @@ public struct RECT { public int L, T, R, B; }
             [void](& $sendControl "rotate $($st.rotation)" @{ kind = 'rotate'; angle = $st.rotation })
             if ($st.profile) { & $sendMap $st.profile }
         }
+        if ($controlTimer -and $st.control.Replies.IsEmpty -and (-not $st.syncControl -or $st.phone -eq [IntPtr]::Zero)) { $controlTimer.Stop() }
     }.GetNewClosure())
-    if ($st.control) { $controlTimer.Start() }
+    $notifier = $null
+    if ($st.control) {
+        $notifier = New-Object VPhone.ControlNotifier(0x8001)
+        $notifier.add_Notified({ if (-not $controlTimer.Enabled) { $controlTimer.Start() } }.GetNewClosure())
+        $f.Add_HandleCreated({
+            $notifier.Attach($f.Handle)
+            $st.control.SetNotify($f.Handle, 0x8001)
+            if (-not $controlTimer.Enabled) { $controlTimer.Start() }
+        }.GetNewClosure())
+        $f.Add_HandleDestroyed({
+            $st.control.SetNotify([IntPtr]::Zero, 0)
+            $notifier.Detach()
+        }.GetNewClosure())
+    }
     $positionTimer = New-Object Windows.Forms.Timer; $positionTimer.Interval = 100
+    $st.lastCursor = [Drawing.Point]::new([int]::MinValue, [int]::MinValue); $st.lastViewSize = [Drawing.Size]::Empty
     $positionTimer.Add_Tick({
         if ($f.WindowState -eq 'Minimized') { return }
-        $point = $view.PointToClient([Windows.Forms.Cursor]::Position)
+        $cursor = [Windows.Forms.Cursor]::Position
+        $sz = $view.ClientSize
+        if ($cursor -eq $st.lastCursor -and $sz -eq $st.lastViewSize) { return }
+        $st.lastCursor = $cursor; $st.lastViewSize = $sz
+        $point = $view.PointToClient($cursor)
         # The SDL picture fits within the view; exclude any letterbox bars during resizing.
-        $scale = [math]::Min($view.ClientSize.Width / [double]$st.native[0], $view.ClientSize.Height / [double]$st.native[1])
+        $scale = [math]::Min($sz.Width / [double]$st.native[0], $sz.Height / [double]$st.native[1])
         $w = $st.native[0] * $scale; $h = $st.native[1] * $scale
         if ($w -le 0 -or $h -le 0) { return }
         if ($st.framed) {
@@ -1740,19 +2026,26 @@ public struct RECT { public int L, T, R, B; }
         }
     }.GetNewClosure())
     $position.Add_CheckedChanged({
-        if ($position.Checked) { $st.positionText = $state.Text; $positionTimer.Start() }
-        else { $positionTimer.Stop(); if ($state.Text -match '^x \d') { $state.Text = $st.positionText } }
+        if ($position.Checked) {
+            $st.positionText = $state.Text
+            $st.lastCursor = [Drawing.Point]::new([int]::MinValue, [int]::MinValue)
+            $positionTimer.Start()
+        } else { $positionTimer.Stop(); if ($state.Text -match '^x \d') { $state.Text = $st.positionText } }
     }.GetNewClosure())
     $launcher = Join-Path $PSScriptRoot 'vphone.ps1'
     $f.Add_FormClosed({
         $controlTimer.Stop(); $controlTimer.Dispose(); $positionTimer.Stop(); $positionTimer.Dispose()
         if ($frame) { $frame.Dispose() }
         foreach ($picture in $frameImages.Values) { $picture.Dispose() }
+        $work.Stop(); $work.Dispose()
+        if ($notifier) { $notifier.Detach() }
         if ($st.control) { $st.control.Dispose() }
+        if ($st.wc) { $st.wc.Dispose(); $st.wc = $null }
+        if ($st.proc) { $st.proc.Dispose(); $st.proc = $null }
         if ($st.switch) {
             # Not before the emulator is gone: the launcher refuses to start a second one.
             $old = if ($st.pid) { Get-Process -Id $st.pid -ErrorAction SilentlyContinue }
-            if ($old) { [void]$old.WaitForExit(15000) }
+            if ($old) { try { [void]$old.WaitForExit(15000) } finally { $old.Dispose() } }
             Start-Process powershell -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$launcher`"", '-Gui', '-ChooseVM')
         }
     }.GetNewClosure())
@@ -1793,73 +2086,6 @@ public struct RECT { public int L, T, R, B; }
         }
     }.GetNewClosure())
 
-    # What the window asks iOS every few seconds. It runs in the background, one round at a time.
-    $ask = {
-        param($p)
-        $a = @{ ready = $p.ready; first = $false; setup = $p.setup; unlock = $p.unlock; locked = $null; text = $null; recovery = $false; fold = $null }
-        if (-not $p.ready) {
-            try { $a.ready = (Invoke-VphonedHttp 'GET' '/v1/health' $null 5000 | ConvertFrom-Json).status -eq 'ok' } catch {}
-            if ($a.ready) { $a.first = $true; $a.setup = 1; $a.unlock = 10 }
-            elseif ($p.folder) { try { $a.recovery = Test-RecoveryMode $p.folder } catch {} }
-            return $a
-        }
-        if ($p.first) {
-            try { [void](Sync-VphoneClock) } catch {}
-            # A phone made with 0.5.36 or later has its OpenGL ES key put in here, at its first start:
-            # the maker leaves it out of the kernel the SSH ramdisk starts (vphone-linux create-vm.sh,
-            # defer_gles) and leaves .opengles-pending. It takes effect at the next start.
-            $pending = $(if ($p.folder) { Join-Path $p.folder '.opengles-pending' })
-            if ($pending -and (Test-Path -LiteralPath $pending)) {
-                try {
-                    $a.text = [string](Enable-VphoneGLES)
-                    Remove-Item -LiteralPath $pending -Force
-                } catch { $a.text = "OpenGL ES was not turned on: $_. Use Phone > Turn on OpenGL ES..." }
-            }
-            # iOS kills an app that takes too long to draw its first screen. Emulated, heavy apps do, so
-            # give them ten times as long. SpringBoard reads this when it next starts.
-            try {
-                $scale = Invoke-Vphoned 'settings.get' @{ domain = 'com.apple.springboard'; key = 'FBLaunchWatchdogScale' }
-                if (-not $scale.exists) { [void](Invoke-Vphoned 'settings.set' @{ domain = 'com.apple.springboard'; key = 'FBLaunchWatchdogScale'; value = 10; type = 'float' }) }
-            } catch {}
-        }
-        # A new phone folder has never been started (that is left to Windows), so it shows iOS's setup
-        # assistant: wait for iOS to finish preparing its data, then skip the assistant once.
-        if ($p.askSetup) {
-            try {
-                $su = Invoke-Vphoned 'setup.status' @{} 20000
-                if ($su.setup_done -or -not $su.pending) { $a.setup = 0 }
-                elseif ($su.data_migration_done) {
-                    [void](Invoke-Vphoned 'setup.skip' @{ force = $true } 60000)
-                    $a.setup = 0; $a.unlock = 20
-                    $a.text = 'First start finished'
-                } else {
-                    $a.text = 'First start: iOS is preparing its data (20 minutes or more)'
-                    # iOS's own log says when a write to its disk waited for seconds. The cause can be the
-                    # PC's drive or the emulator itself running slowly (one report: a fast NVMe drive,
-                    # idle, with waits up to 17 s), so the text names the symptom, not a cause.
-                    try {
-                        $in = New-Object IO.FileStream((Join-Path $p.folder 'serial.log'), 'Open', 'Read', 'ReadWrite')
-                        try {
-                            if ($in.Length -gt 262144) { [void]$in.Seek(-262144, 'End') }
-                            $tail = (New-Object IO.StreamReader($in)).ReadToEnd()
-                        } finally { $in.Dispose() }
-                        $worst = 0
-                        foreach ($m in [regex]::Matches($tail, 'tx_flush:\d+: \S+ tx xid \d+ took (\d+) us')) { $us = [long]$m.Groups[1].Value; if ($us -gt $worst) { $worst = $us } }
-                        if ($worst -ge 3000000) { $a.text = ('First start: iOS is running very slowly on this PC (a disk write waited {0:N0} s). This can take hours' -f ($worst / 1000000)) }
-                    } catch {}
-                }
-            } catch {}
-        }
-        if ($a.unlock -gt 0) {
-            $a.unlock--
-            try { if (-not (Invoke-Vphoned 'screen.unlock' @{} 20000).locked) { $a.unlock = 0 } } catch {}
-        } elseif ($p.askLocked -and $a.setup -ne 1) {
-            try { $a.locked = [bool](Invoke-Vphoned 'notify.state' @{ name = 'com.apple.springboard.lockstate' } 10000).state } catch {}
-        }
-        if ($p.askFold) { try { $a.fold = Get-VphoneFold } catch {} }
-        if ($p.askClock) { try { [void](Sync-VphoneClock) } catch {} }
-        return $a
-    }
     $answered = {
         param($a, $failed)
         $st.asking = $false
@@ -1876,7 +2102,10 @@ public struct RECT { public int L, T, R, B; }
         # took on the test machine (2026-12-10, two phones). Short: the bar is as wide as the phone.
         if ($a.text -and $a.text.StartsWith('First start: iOS is preparing its data')) {
             $since = $null
-            try { $since = (Get-Process -Id $st.pid -ErrorAction Stop).StartTime } catch {}
+            try {
+                if ($st.proc) { $since = $st.proc.StartTime }
+                elseif ($st.pid) { $since = (Get-Process -Id $st.pid -ErrorAction Stop).StartTime }
+            } catch {}
             if ($since) { $a.text = 'First start: iOS is preparing its data ({0} of about 13 min)' -f [int][Math]::Floor(([datetime]::Now - $since).TotalMinutes) }
         }
         if ($a.text) { $state.Text = $a.text }
@@ -1894,7 +2123,12 @@ public struct RECT { public int L, T, R, B; }
     $t = New-Object Windows.Forms.Timer
     $t.Interval = 3000; $script:ticks = 0
     $t.Add_Tick({
-        if ($st.pid -and -not (Get-Process -Id $st.pid -ErrorAction SilentlyContinue)) {
+        $gone = $false
+        if ($st.pid) {
+            if (-not $st.proc) { $st.proc = Get-Process -Id $st.pid -ErrorAction SilentlyContinue }
+            if (-not $st.proc -or $st.proc.HasExited) { $gone = $true }
+        }
+        if ($gone) {
             $asked = $st.closing
             $st.closing = 'now'
             $why = $null
@@ -1944,12 +2178,16 @@ public struct RECT { public int L, T, R, B; }
         if ($st.asking -or $st.paused -or $st.pausing -or $st.closing) { return }
         $script:ticks++
         if ($st.ready -and $st.setup -eq 1) { $st.setupTick++ }
+        $askSetup = ($st.ready -and $st.setup -eq 1 -and $st.setupTick % 10 -eq 1)
+        $askLocked = ($script:ticks % 2 -eq 0)
+        $askClock = ($st.ready -and $script:ticks % 200 -eq 0)
+        $askFold = ($st.foldable -and -not $st.folding)
+        if ($st.ready -and -not $st.first -and $st.unlock -le 0 -and -not $askSetup -and -not $askLocked -and -not $askFold -and -not $askClock) { return }
         $st.asking = $true
-        & $later $ask @(@{
+        & $later 'Invoke-VphonePoll' @(@{
             ready = [bool]$st.ready; first = [bool]$st.first; setup = [int]$st.setup; unlock = [int]$st.unlock
-            askSetup = ($st.ready -and $st.setup -eq 1 -and $st.setupTick % 10 -eq 1)
-            askLocked = ($script:ticks % 2 -eq 0); askClock = ($st.ready -and $script:ticks % 200 -eq 0)
-            folder = $(if (-not $st.recovery) { [string]$VM }); askFold = ($st.foldable -and -not $st.folding)
+            askSetup = $askSetup; askLocked = $askLocked; askClock = $askClock
+            folder = $(if (-not $st.recovery) { [string]$VM }); askFold = $askFold
         }) $answered
     }.GetNewClosure())
     $t.Start()
@@ -1973,8 +2211,11 @@ public struct RECT { public int L, T, R, B; }
         }
         $q = if ($st.pid) { Get-Process -Id $st.pid -ErrorAction SilentlyContinue }
              else { Get-Process qemu-system-aarch64 -ErrorAction SilentlyContinue | Select-Object -First 1 }
-        if (-not $q -or $q.MainWindowHandle -eq [IntPtr]::Zero) { return }
+        if (-not $q) { return }
+        if ($q.MainWindowHandle -eq [IntPtr]::Zero) { $q.Dispose(); return }
         $st.pid = $q.Id
+        if ($st.proc) { $st.proc.Dispose() }
+        $st.proc = $q
         $h = $q.MainWindowHandle
         $r = New-Object VPhone.Win+RECT
         if (-not $st.shown -and [VPhone.Win]::GetClientRect($h, [ref]$r) -and $r.R -gt 100 -and $r.B -gt 100) { $st.native = @($r.R, $r.B) }
@@ -1994,28 +2235,40 @@ public struct RECT { public int L, T, R, B; }
         # 0x4074: as above, plus "the frame changed" and "show".
         [void][VPhone.Win]::SetWindowPos($h, [IntPtr]::Zero, $r.X, $r.Y, $r.Width, $r.Height, 0x4074)
         & $place
+        if ($st.control -and $st.syncControl -and -not $controlTimer.Enabled) { $controlTimer.Start() }
         $adopt.Interval = if ($st.framed) { 100 } else { 1000 }
     }.GetNewClosure())
     $adopt.Start()
+    $f.Add_FormClosed({ $t.Stop(); $t.Dispose(); $adopt.Stop(); $adopt.Dispose() }.GetNewClosure())
     # A mistake in a menu action shows in the status bar instead of a crash dialog.
     [Windows.Forms.Application]::add_ThreadException({ param($sender, $e) $state.Text = "Error: $($e.Exception.Message)" }.GetNewClosure())
     # This process is started hidden, and Windows applies "hidden" to the first show of a normal
     # window. Let that first show be used up, then show the window for real.
-    $f.Show()
-    if ($frame) {
-        $st.order = New-Object VPhone.FrameOrder
-        $st.order.Shell = $f.Handle
-        $st.order.Frame = $frame.Handle
-        $st.order.Start()
-        $f.Add_FormClosed({ if ($st.order) { $st.order.Dispose() } }.GetNewClosure())
+    try {
+        $f.Show()
+        if ($frame) {
+            $st.order = New-Object VPhone.FrameOrder
+            $st.order.Shell = $f.Handle
+            $st.order.Frame = $frame.Handle
+            $st.order.Start()
+            $f.Add_FormClosed({ if ($st.order) { $st.order.Dispose() } }.GetNewClosure())
+        }
+        [void][VPhone.Win]::ShowWindowAsync($f.Handle, 5)
+        if ($icons.Count) {
+            [void][VPhone.Win]::SendMessage($f.Handle, 0x80, [IntPtr]1, $icons[0].Handle)
+            [void][VPhone.Win]::SendMessage($f.Handle, 0x80, [IntPtr]0, $icons[1].Handle)
+        }
+        $f.Activate()
+        [Windows.Forms.Application]::Run($f)
+    } finally {
+        $t.Stop(); $t.Dispose(); $adopt.Stop(); $adopt.Dispose(); $work.Stop(); $work.Dispose()
+        foreach ($job in @($jobs)) { try { $job.ps.Dispose() } catch {} }
+        $jobs.Clear()
+        try { $pool.Close(); $pool.Dispose() } catch {}
+        $f.Dispose()
+        if ($font) { $font.Dispose() }
+        foreach ($ico in $icons) { if ($ico) { $ico.Dispose() } }
     }
-    [void][VPhone.Win]::ShowWindowAsync($f.Handle, 5)
-    if ($icons.Count) {
-        [void][VPhone.Win]::SendMessage($f.Handle, 0x80, [IntPtr]1, $icons[0].Handle)
-        [void][VPhone.Win]::SendMessage($f.Handle, 0x80, [IntPtr]0, $icons[1].Handle)
-    }
-    $f.Activate()
-    [Windows.Forms.Application]::Run($f)
 }
 
 if ($Install) {

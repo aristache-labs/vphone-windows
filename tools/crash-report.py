@@ -16,6 +16,7 @@ it the offsets are printed as they are. From a dump only the faulting address is
 every thread's stack open the dump in a debugger: lldb -c crash.dmp qemu-system-aarch64.exe
 """
 import argparse
+import mmap
 import os
 import re
 import shutil
@@ -104,7 +105,15 @@ def note(exe, symbolizer, offsets, named):
 
 def read_dump(path, exe, symbolizer):
     with open(path, 'rb') as handle:
-        data = handle.read()
+        size_file = os.fstat(handle.fileno()).st_size
+        if size_file < 16:
+            print(path, 'is not a minidump')
+            return 1
+        with mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            return _parse_dump(path, data, exe, symbolizer)
+
+
+def _parse_dump(path, data, exe, symbolizer):
     if data[:4] != b'MDMP':
         print(path, 'is not a minidump')
         return 1

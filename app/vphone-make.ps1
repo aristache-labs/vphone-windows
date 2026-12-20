@@ -47,17 +47,18 @@ function Wait-QuietNotes([Diagnostics.Process]$Process) {
     $silentStart = $null; $ownWrite = $null
     while (-not $Process.WaitForExit($QuietPollMs)) {
         try {
-            $mtime = (Get-Item -LiteralPath $Log -ErrorAction Stop).LastWriteTime
-            if (((Get-Date) - $mtime).TotalSeconds -lt $QuietSeconds) { continue }
+            if (-not [IO.File]::Exists($Log)) { continue }
+            $mtime = [IO.File]::GetLastWriteTime($Log)
+            if (([datetime]::Now - $mtime).TotalSeconds -lt $QuietSeconds) { continue }
             # Our own note is the last write while nothing else has been written since.
             if ($null -eq $silentStart -or $mtime -ne $ownWrite) { $silentStart = $mtime }
-            $minutes = [int][math]::Floor(((Get-Date) - $silentStart).TotalMinutes)
+            $minutes = [int][math]::Floor(([datetime]::Now - $silentStart).TotalMinutes)
             Write-ProgressLine "PROGRESS This step has written nothing for $minutes minutes. Some steps are quiet for a long time, so it is not stopped. If it stays like this for much longer, click Cancel, run 'wsl --shutdown' in PowerShell and click Start again: the maker goes on from where it stopped."
             if (-not $script:quietReport) {
                 $script:quietReport = Save-FailureReport "The log has had no new line for $minutes minutes (the run was still going)."
                 Write-ProgressLine "PROGRESS A report for an issue was saved to $script:quietReport"
             }
-            $ownWrite = (Get-Item -LiteralPath $Log).LastWriteTime
+            $ownWrite = [IO.File]::GetLastWriteTime($Log)
         } catch {}
     }
     $Process.WaitForExit()
@@ -198,10 +199,14 @@ try {
     if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) { throw 'WSL2 is missing. Run wsl --install --no-distribution in an administrator PowerShell and restart.' }
     Write-ProgressLine 'STEP 1/6 Check prerequisites'
     # What this PC is, in the log and so in every report. It stops nothing: the rules below do.
-    try { foreach ($line in (Get-PcCheck (Get-PcFacts $Destination))) { Write-ProgressLine "PROGRESS PC: $($line.Text)" } } catch {}
+    $pcFacts = $null
+    try {
+        $pcFacts = Get-PcFacts $Destination
+        foreach ($line in (Get-PcCheck $pcFacts)) { Write-ProgressLine "PROGRESS PC: $($line.Text)" }
+    } catch {}
     # Check the Windows drive even when the phone and WSL environment are elsewhere.
-    $systemFacts = Get-PcFacts $null
-    Write-ProgressLine "PROGRESS PC: $(Get-SystemDriveSpaceText $systemFacts.SystemDrive $systemFacts.SystemFreeGB)"
+    if (-not $pcFacts) { $pcFacts = Get-PcFacts $null }
+    Write-ProgressLine "PROGRESS PC: $(Get-SystemDriveSpaceText $pcFacts.SystemDrive $pcFacts.SystemFreeGB)"
     if (-not $WslFolder) { $WslFolder = Join-Path (Split-Path $Destination -Parent) 'vphone-make-wsl' }
     $WslFolder = [IO.Path]::GetFullPath($WslFolder).TrimEnd('\')
     if ($ownDistro -and $WslFolder -notmatch '^[A-Za-z]:\\.+') { throw 'Choose a local WSL folder below a drive root.' }

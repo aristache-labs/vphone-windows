@@ -31,10 +31,16 @@ import subprocess
 import sys
 import time
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'app'))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, '..', 'app'))
 import vphoned  # noqa: E402
+try:
+    import _win as _w  # noqa: E402
+except (ImportError, OSError, RuntimeError):
+    _w = None
 
-REPO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+REPO = os.path.normpath(os.path.join(HERE, '..'))
 INSTALLED = os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Programs', 'vphone-windows', 'vphone.ps1')
 QEMU = 'qemu-system-aarch64.exe'
 STATS = re.compile(r'reims-vgpu stats: port 0: guest ([0-9.]+)/s')
@@ -42,6 +48,8 @@ STATS = re.compile(r'reims-vgpu stats: port 0: guest ([0-9.]+)/s')
 
 def emulators():
     """Process IDs of every running emulator."""
+    if _w is not None:
+        return set(_w.processes())
     out = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq ' + QEMU, '/FO', 'CSV', '/NH'],
                          capture_output=True, text=True).stdout
     return {int(line.split('","')[1]) for line in out.splitlines() if line.startswith('"' + QEMU)}
@@ -110,8 +118,12 @@ def main():
     if not os.path.exists(launcher):
         sys.exit('no launcher at %s (install the app, or give --qemu)' % launcher)
     version_file = os.path.join(os.path.dirname(launcher), 'VERSION')
+    version = None
+    if os.path.exists(version_file):
+        with open(version_file, encoding='utf-8') as vf:
+            version = vf.read().strip()
     rep = {'phone': vm, 'launcher': launcher, 'qemu': a.qemu, 'safe_mode': a.safe,
-           'version': open(version_file).read().strip() if os.path.exists(version_file) else None,
+           'version': version,
            'started': stamp, 'apps': [], 'failures': []}
 
     args = ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', launcher, '-VM', vm]
