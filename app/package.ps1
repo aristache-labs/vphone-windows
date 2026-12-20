@@ -98,6 +98,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $Out
     }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'controls') -Destination $Out -Recurse
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'frames') -Destination $Out -Recurse
     Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination $Out
     # Preserve docs/ paths referenced by LICENSE and README, with a licence copy too.
     $notices = @(Get-ChildItem -LiteralPath (Join-Path $repo 'docs') -Recurse -File |

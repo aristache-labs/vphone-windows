@@ -69,7 +69,10 @@ The graphics profile does not show graphics as the launch bottleneck. Shader com
 
 ## Window, input and lifecycle
 
-The PowerShell shell places a menu bar above the phone picture and a status bar below it. The graphics library supplies the SDL3 picture window. The shell arranges that window inside the visible phone area; shell and emulator remain separate processes communicating through command-line arguments and sockets.
+The PowerShell shell places the SDL3 picture window inside the visible phone area. On iPhone 16,
+an OpenFrames bezel sits over that window, with a floating menu pill above and status pill below.
+The classic view keeps its menu bar above the picture and status bar below. Shell and emulator
+remain separate processes communicating through command-line arguments and sockets.
 
 QEMU provides USB touch and keyboard input. A mouse supplies taps, swipes and long presses as one finger. The input implementation adds Ctrl+drag pinch, three mapped fingers alongside the mouse, physical touch and one SDL-recognised controller. Picture rotation transforms input coordinates but does not change iOS orientation. Pinch, key mapping and rotation were tried on a phone; controller hardware and a PC touch screen were not. See [Game controls](guide/game-controls.md). The shell adds menus, screenshots, install progress, zoom and update checks; see [Daily use](guide/daily-use.md) for exact labels and shortcuts.
 

@@ -51,13 +51,17 @@ iPad mini (iPadOS 27.0.1) can be made too; it was made and started once.
 - Sound: iOS plays through a virtio sound device. Since 0.5.7 it is raised four times on the PC side.
 - Touch (tap, swipe, long press) with the mouse on the window, and keyboard input.
 - Battery level in the status bar, from an emulated battery that can be changed while running.
-- One window with an icon: a menu bar on top, the iPhone picture, and a status bar at the bottom.
+- One window with an icon: iPhone 16 starts with a floating OpenFrames device frame around the
+  live picture. A pill with the title and menu sits above the phone and a status pill below. The menu
+  button opens Phone, View and Help. Other models keep the classic window.
   - **Phone** menu: Home (Ctrl+H), Lock / Wake (Ctrl+L), Set location..., Use this PC's location, Volume up (Ctrl+Up),
     Volume down (Ctrl+Down), Mute (Ctrl+M, Silent Mode), Screenshot (Ctrl+S), Open screenshot
     folder, Pause (Ctrl+P), Shut down.
     **Phone > Auto-lock** offers Never / 2 / 5 minutes.
   - **View** menu: Actual size, 75%, 50%, Fit to screen. The window can also be resized by
     dragging; the picture scales with it. It opens at a size that leaves part of the screen free.
+    On iPhone 16, View offers six frame colors and a switch to the classic window. The app
+    remembers the selected view and color; Black is the first-launch frame color.
   - **Help** menu: Website, Discord, Telegram, Report a problem, Save logs for a report, Check for updates, About.
   - The status bar shows what iOS is doing ("iOS is starting", "Ready"), the result of an action
     (the volume level, where a screenshot was saved), install progress and plain failure

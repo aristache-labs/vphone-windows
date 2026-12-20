@@ -1,0 +1,3 @@
+OpenFrames iPhone 16 PNG frames
+https://github.com/ethylene-glycol/openframes/tree/9583b8a316060c5d6e11fffb76eb5b292b0a8883/Manufacturers/Apple/iPhone/iPhone%2016/PNG
+CC0 1.0; see CC0.txt.

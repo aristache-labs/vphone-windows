@@ -25,11 +25,13 @@ function Install($dir) { $p = Start-Process $script:setup -ArgumentList '/S', "/
 # _?= keeps the uninstaller from copying itself to a temp folder, so -Wait really waits.
 function Uninstall($dir) { $p = Start-Process "$dir\uninstall.exe" -ArgumentList '/S', "_?=$dir" -Wait -PassThru; if ($p.ExitCode -ne 0) { throw "uninstall exit $($p.ExitCode)" } }
 try {
-    $src = "$t\src"; New-Item -ItemType Directory -Force "$src\bin", "$src\share", "$src\licenses", "$src\controls" | Out-Null
+    $src = "$t\src"; New-Item -ItemType Directory -Force "$src\bin", "$src\share", "$src\licenses", "$src\controls", "$src\frames\iphone-16" | Out-Null
     foreach ($n in 'vphone.cmd', 'vphone.ps1', 'vphone-make.ps1', 'vphone-devices.ps1', 'wsl-tools.txt', 'vphone-transfer.ps1', 'vphone-transfer-ui.ps1', 'vphone-ctl.ps1', 'vphone-window-control.cs', 'vphoned.py', 'VERSION', 'LICENSE', 'README.txt') { Set-Content "$src\$n" "fake $n" }
     Copy-Item (Join-Path $repo 'app\vphone.ico') "$src\vphone.ico"
     Set-Content "$src\bin\qemu.exe" fake; Set-Content "$src\share\s.bin" fake; Set-Content "$src\licenses\l.txt" fake
     Set-Content "$src\controls\Drive.txt" fake; Set-Content "$src\controls\Thumb stick and buttons.txt" fake
+    foreach ($n in 'Black', 'Red', 'Pink', 'Teal', 'Ultramarine', 'White') { Set-Content "$src\frames\iphone-16\$n.png" fake }
+    Set-Content "$src\frames\iphone-16\CC0.txt" fake; Set-Content "$src\frames\iphone-16\SOURCE.txt" fake
     $setup = "$t\vphone-windows-9.9.9-setup.exe"
     & $Makensis /V2 '/DVERSION=9.9.9' "/DSRC=$src" "/DOUT=$setup" (Join-Path $here 'vphone-windows.nsi')
     if ($LASTEXITCODE -ne 0) { throw 'makensis failed' }

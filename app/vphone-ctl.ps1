@@ -684,17 +684,21 @@ function Show-VphoneShell([switch]$Wait) {
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string id);
 [DllImport("user32.dll", EntryPoint = "SendMessageW")] public static extern IntPtr SendMessage(IntPtr h, int m, IntPtr w, IntPtr l);
+[DllImport("user32.dll")] public static extern bool ReleaseCapture();
 [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
 [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int hh, bool repaint);
 [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int cmd);
 [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
+[DllImport("gdi32.dll")] public static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int ellipseWidth, int ellipseHeight);
+[DllImport("user32.dll")] public static extern int SetWindowRgn(IntPtr h, IntPtr region, bool redraw);
 [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
 [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] public static extern IntPtr SetWindowLongPtr(IntPtr h, int i, IntPtr v);
 public struct RECT { public int L, T, R, B; }
 '@
     [void][VPhone.Win]::SetProcessDPIAware()
-    Add-Type -Path (Join-Path $PSScriptRoot 'vphone-window-control.cs')
+    Add-Type -Path (Join-Path $PSScriptRoot 'vphone-window-control.cs') -ReferencedAssemblies 'System.Windows.Forms', 'System.Drawing'
     # Its own taskbar button and icon, not PowerShell's.
     [void][VPhone.Win]::SetCurrentProcessExplicitAppUserModelID('AtomSprout.vphone-windows')
     [Windows.Forms.Application]::EnableVisualStyles()
@@ -707,8 +711,18 @@ public struct RECT { public int L, T, R, B; }
         $st.native = @([int]$Matches[1], [int]$Matches[2])
     }
     $st.foldable = [bool]($info -and $info.Foldable); $st.open = $false; $st.recovery = $false; $st.switch = $false
-
+    $frameNames = @('Black', 'Red', 'Pink', 'Teal', 'Ultramarine', 'White')
+    $frameDir = Join-Path $PSScriptRoot 'frames\iphone-16'
+    $settingsFile = Join-Path $env:APPDATA 'vphone-windows\window.json'
+    $choice = $null
+    try { if (Test-Path -LiteralPath $settingsFile) { $choice = Get-Content -LiteralPath $settingsFile -Raw | ConvertFrom-Json } } catch {}
+    $st.color = if ($choice -and $frameNames -contains $choice.color) { [string]$choice.color } else { 'Black' }
+    $st.framed = [bool]($info -and $info.Id -eq 'iPhone17,3' -and $choice.view -ne 'classic' -and (Test-Path -LiteralPath (Join-Path $frameDir "$($st.color).png")))
+    $frameImages = @{}
+    $frame = $null
+    if ($info -and $info.Id -eq 'iPhone17,3') { $frame = New-Object VPhone.PhoneFrame }
     $f = New-Object Windows.Forms.Form
+    if ($frame) { $frame.Owner = $f }
     $f.Text = $(if ($env:REIMS_VGPU_WINDOW_TITLE) { $env:REIMS_VGPU_WINDOW_TITLE } else { 'vphone-windows' }) + $(if ($info) { ': ' + $info.Title }); $f.AutoScaleMode = 'None'; $f.StartPosition = 'Manual'
     $f.BackColor = [Drawing.Color]::Black
     $icoPath = Join-Path $PSScriptRoot 'vphone.ico'
@@ -719,6 +733,7 @@ public struct RECT { public int L, T, R, B; }
     }
     # The bars do not follow the display's scaling by themselves, so their fonts are set in pixels.
     $g = $f.CreateGraphics(); $k = $g.DpiX / 96.0; $g.Dispose()
+    $dpiScale = $k
     $font = New-Object Drawing.Font('Segoe UI', [single](12 * $k), [Drawing.FontStyle]::Regular, [Drawing.GraphicsUnit]::Pixel)
 
     $menu = New-Object Windows.Forms.MenuStrip
@@ -726,6 +741,13 @@ public struct RECT { public int L, T, R, B; }
     $bar.SizingGrip = $false; $bar.Font = $font; $menu.Font = $font
     $bar.BackColor = [Drawing.SystemColors]::Control; $bar.ForeColor = [Drawing.SystemColors]::ControlText
     $state = New-Object Windows.Forms.ToolStripStatusLabel
+    $saveWindow = {
+        try {
+            [void](New-Item -ItemType Directory -Force -Path (Split-Path $settingsFile -Parent))
+            @{ view = $(if ($st.framed) { 'frame' } else { 'classic' }); color = $st.color } | ConvertTo-Json -Compress | Set-Content -LiteralPath $settingsFile -Encoding UTF8
+        } catch { $state.Text = 'Could not save window choice: ' + $_.Exception.Message }
+    }.GetNewClosure()
+
     $state.Spring = $true; $state.TextAlign = 'MiddleLeft'
     $zoom = New-Object Windows.Forms.ToolStripStatusLabel
     $news = New-Object Windows.Forms.ToolStripStatusLabel
@@ -775,7 +797,59 @@ public struct RECT { public int L, T, R, B; }
     if ($version) { & $checkNow $false }
     $view = New-Object Windows.Forms.Panel
     $view.Dock = 'Fill'; $view.BackColor = [Drawing.Color]::Black
-    $f.Controls.Add($view); $f.Controls.Add($bar); $f.Controls.Add($menu)
+    $dark = [Drawing.Color]::FromArgb(30, 30, 30)
+    $header = New-Object Windows.Forms.Panel
+    $header.Dock = 'Top'; $header.Height = [int](72 * $dpiScale); $header.BackColor = $dark
+    $heading = New-Object Windows.Forms.Label
+    $heading.Text = 'iPhone 16'; $heading.ForeColor = [Drawing.Color]::White
+    $heading.Font = New-Object Drawing.Font('Segoe UI', [single](20 * $dpiScale), [Drawing.FontStyle]::Regular, [Drawing.GraphicsUnit]::Pixel)
+    $heading.AutoSize = $true; $heading.Location = New-Object Drawing.Point([int](20 * $dpiScale), [int](10 * $dpiScale))
+    $subheading = New-Object Windows.Forms.Label
+    $subheading.Text = $(if ($info -and $info.Ios) { 'iOS ' + $info.Ios } else { 'iPhone 16' })
+    $subheading.ForeColor = [Drawing.Color]::FromArgb(145, 145, 145)
+    $subheading.Font = $font; $subheading.AutoSize = $true
+    $subheading.Location = New-Object Drawing.Point([int](20 * $dpiScale), [int](40 * $dpiScale))
+    $menuButton = New-Object Windows.Forms.Button
+    $menuButton.Text = [char]0x2630; $menuButton.Font = New-Object Drawing.Font('Segoe UI', [single](22 * $dpiScale), [Drawing.FontStyle]::Regular, [Drawing.GraphicsUnit]::Pixel)
+    $menuButton.FlatStyle = 'Flat'; $menuButton.FlatAppearance.BorderSize = 0
+    $menuButton.BackColor = [Drawing.Color]::FromArgb(44, 44, 44); $menuButton.ForeColor = [Drawing.Color]::White
+    $menuButton.Size = New-Object Drawing.Size([int](48 * $dpiScale), [int](48 * $dpiScale))
+    $menuButton.Anchor = 'Top,Right'
+    $menuButton.Location = New-Object Drawing.Point(0, [int](12 * $dpiScale))
+    $header.Add_Resize({
+        $menuButton.Left = $header.ClientSize.Width - $menuButton.Width - [int](12 * $dpiScale)
+        [VPhone.PhoneFrame]::Round($menuButton, [int](12 * $dpiScale))
+        [VPhone.PhoneFrame]::Round($header, [int](28 * $dpiScale))
+    }.GetNewClosure())
+    $drag = {
+        param($sender, $e)
+        if ($e.Button -eq [Windows.Forms.MouseButtons]::Left) {
+            [void][VPhone.Win]::ReleaseCapture()
+            [void][VPhone.Win]::SendMessage($f.Handle, 0xA1, [IntPtr]2, [IntPtr]::Zero)
+        }
+    }.GetNewClosure()
+    $header.Add_MouseDown($drag); $heading.Add_MouseDown($drag); $subheading.Add_MouseDown($drag)
+    [void]$header.Controls.Add($heading); [void]$header.Controls.Add($subheading); [void]$header.Controls.Add($menuButton)
+    $topGap = New-Object Windows.Forms.Panel; $topGap.Dock = 'Top'; $topGap.Height = [int](8 * $dpiScale)
+    $bottomGap = New-Object Windows.Forms.Panel; $bottomGap.Dock = 'Bottom'; $bottomGap.Height = [int](8 * $dpiScale)
+    $footer = New-Object Windows.Forms.Panel; $footer.Dock = 'Bottom'; $footer.Height = [int](48 * $dpiScale); $footer.BackColor = $dark
+    $footer.Padding = New-Object Windows.Forms.Padding([int](12 * $dpiScale), [int](6 * $dpiScale), [int](12 * $dpiScale), [int](6 * $dpiScale))
+    $footer.Add_Resize({ [VPhone.PhoneFrame]::Round($footer, [int](24 * $dpiScale)) }.GetNewClosure())
+    $f.Controls.Add($view); $f.Controls.Add($bottomGap); $f.Controls.Add($footer); $f.Controls.Add($topGap); $f.Controls.Add($header); $f.Controls.Add($bar); $f.Controls.Add($menu)
+    $showFrameChrome = {
+        $f.SuspendLayout()
+        $f.FormBorderStyle = if ($st.framed) { 'None' } else { 'Sizable' }
+        $f.BackColor = if ($st.framed) { [Drawing.Color]::Fuchsia } else { [Drawing.Color]::Black }
+        $f.TransparencyKey = if ($st.framed) { [Drawing.Color]::Fuchsia } else { [Drawing.Color]::Empty }
+        $view.BackColor = $f.BackColor
+        $header.Visible = $st.framed; $topGap.Visible = $st.framed
+        $footer.Visible = $st.framed; $bottomGap.Visible = $st.framed
+        $menu.Visible = -not $st.framed
+        if ($st.framed) { $bar.Parent = $footer; $bar.Dock = 'Fill'; $bar.BackColor = $dark; $bar.ForeColor = [Drawing.Color]::LightGray }
+        else { $bar.Parent = $f; $bar.Dock = 'Bottom'; $bar.BackColor = [Drawing.SystemColors]::Control; $bar.ForeColor = [Drawing.SystemColors]::ControlText }
+        $f.ResumeLayout($true)
+    }.GetNewClosure()
+    & $showFrameChrome
     $f.MainMenuStrip = $menu
     $state.Text = if ($Wait) { 'iOS is starting (about a minute)' } else { 'Ready' }
 
@@ -1285,16 +1359,30 @@ public struct RECT { public int L, T, R, B; }
     [void]$mPhone.DropDownItems.Add($switch)
 
     # Size: the window's client area is the picture plus the two bars, at the picture's shape.
-    $chrome = { $menu.Height + $bar.Height }.GetNewClosure()
+    $chrome = { if ($st.framed) { $header.Height + $topGap.Height + $footer.Height + $bottomGap.Height } else { $menu.Height + $bar.Height } }.GetNewClosure()
+    # Screen opening measured in OpenFrames' 1321 x 2674 PNG, before rotation.
+    $frameRect = {
+        switch ($st.rotation) {
+            90  { @(60, 71, 2553, 1179, 2674, 1321); break }
+            180 { @(71, 60, 1179, 2553, 1321, 2674); break }
+            270 { @(61, 71, 2553, 1179, 2674, 1321); break }
+            default { @(71, 61, 1179, 2553, 1321, 2674) }
+        }
+    }.GetNewClosure()
     $setScale = {
         param([double]$s)
         $area = [Windows.Forms.Screen]::FromControl($f).WorkingArea
+        $wasVisible = $f.Visible
         $f.WindowState = 'Normal'
-        $frame = $f.Height - $f.ClientSize.Height
-        $most = [math]::Min(($area.Height - $frame - (& $chrome)) / [double]$st.native[1],
-            ($area.Width - ($f.Width - $f.ClientSize.Width)) / [double]$st.native[0])
+        $windowBorder = $f.Height - $f.ClientSize.Height
+        $rect = & $frameRect
+        $factorX = if ($st.framed) { $rect[4] / [double]$rect[2] } else { 1.0 }
+        $factorY = if ($st.framed) { $rect[5] / [double]$rect[3] } else { 1.0 }
+        $most = [math]::Min(($area.Height - $windowBorder - (& $chrome)) / ([double]$st.native[1] * $factorY),
+            ($area.Width - ($f.Width - $f.ClientSize.Width)) / ([double]$st.native[0] * $factorX))
         if ($s -le 0 -or $s -gt $most) { $s = $most }
-        $f.ClientSize = New-Object Drawing.Size([int][math]::Round($st.native[0] * $s), ([int][math]::Round($st.native[1] * $s) + (& $chrome)))
+        $f.ClientSize = New-Object Drawing.Size([int][math]::Round($st.native[0] * $s * $factorX), ([int][math]::Round($st.native[1] * $s * $factorY) + (& $chrome)))
+        if ($wasVisible -and -not $f.Visible) { $f.Show() }
         if ($f.Bottom -gt $area.Bottom) { $f.Top = [math]::Max($area.Top, $area.Bottom - $f.Height) }
         if ($f.Right -gt $area.Right) { $f.Left = [math]::Max($area.Left, $area.Right - $f.Width) }
         $f.Left = [math]::Max($area.Left, $f.Left); $f.Top = [math]::Max($area.Top, $f.Top)
@@ -1421,24 +1509,108 @@ public struct RECT { public int L, T, R, B; }
         [void]$menu.Items.Add($m); $m.DropDown.Font = $font
         foreach ($i in $m.DropDownItems) { $i.Font = $font }
     }
-
     # Start at a size that leaves some of the screen free.
     $area = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
     $f.ClientSize = New-Object Drawing.Size(430, 1000)
-    $start = [math]::Min(1.0, [math]::Min(($area.Height * 0.86 - ($f.Height - $f.ClientSize.Height) - (& $chrome)) / $st.native[1], $area.Width * 0.86 / $st.native[0]))
+    $r = & $frameRect
+    $factorX = if ($st.framed) { $r[4] / [double]$r[2] } else { 1.0 }
+    $factorY = if ($st.framed) { $r[5] / [double]$r[3] } else { 1.0 }
+    $start = [math]::Min(1.0, [math]::Min(($area.Height * 0.86 - ($f.Height - $f.ClientSize.Height) - (& $chrome)) / ($st.native[1] * $factorY), $area.Width * 0.86 / ($st.native[0] * $factorX)))
     # A foldable phone starts closed: as high as it will be when it is open.
     if ($st.foldable) { $start *= $st.native[0] / [double]$st.native[1] }
-    $f.ClientSize = New-Object Drawing.Size([int]($st.native[0] * $start), ([int]($st.native[1] * $start) + (& $chrome)))
+    $f.ClientSize = New-Object Drawing.Size([int]($st.native[0] * $start * $factorX), ([int]($st.native[1] * $start * $factorY) + (& $chrome)))
     $f.Location = New-Object Drawing.Point(($area.Left + [int](($area.Width - $f.Width) / 2)), ($area.Top + [int](($area.Height - $f.Height) / 2)))
 
-    # 0x4014: no z-order change, no activation, and do not wait for the other process.
+    # 0x4010: keep QEMU above the shell without activating it or waiting for it.
     $place = {
         if ($st.phone -ne [IntPtr]::Zero -and $f.WindowState -ne 'Minimized') {
-            $r = $view.RectangleToScreen($view.ClientRectangle)
-            [void][VPhone.Win]::SetWindowPos($st.phone, [IntPtr]::Zero, $r.X, $r.Y, $r.Width, $r.Height, 0x4014)
+            $bounds = $view.RectangleToScreen($view.ClientRectangle)
+            if ($st.framed) {
+                $r = & $frameRect
+                $x = $bounds.X + [int][math]::Round($bounds.Width * $r[0] / $r[4])
+                $y = $bounds.Y + [int][math]::Round($bounds.Height * $r[1] / $r[5])
+                $w = [int][math]::Round($bounds.Width * $r[2] / $r[4])
+                $h = [int][math]::Round($bounds.Height * $r[3] / $r[5])
+                [void][VPhone.Win]::SetWindowPos($st.phone, [IntPtr]::Zero, $x, $y, $w, $h, 0x4010)
+                if ($st.regionSize -ne "$w,$h") {
+                    $corner = [int][math]::Max(8, [math]::Round([math]::Min($w, $h) * 0.13))
+                    $region = [VPhone.Win]::CreateRoundRectRgn(0, 0, $w + 1, $h + 1, $corner, $corner)
+                    [void][VPhone.Win]::SetWindowRgn($st.phone, $region, $true)
+                    $st.regionSize = "$w,$h"
+                }
+                if (-not $frameImages.ContainsKey($st.color)) { $frameImages[$st.color] = New-Object Drawing.Bitmap((Join-Path $frameDir "$($st.color).png")) }
+                $frame.PaintFrame($frameImages[$st.color], $bounds, $st.rotation)
+            } else {
+                [void][VPhone.Win]::SetWindowPos($st.phone, [IntPtr]::Zero, $bounds.X, $bounds.Y, $bounds.Width, $bounds.Height, 0x4010)
+                if ($st.regionSize) { [void][VPhone.Win]::SetWindowRgn($st.phone, [IntPtr]::Zero, $true); $st.regionSize = $null }
+            }
         }
-        if ($view.ClientSize.Height -gt 0) { $zoom.Text = '{0:P0}' -f ($view.ClientSize.Height / [double]$st.native[1]) }
+        if ($view.ClientSize.Height -gt 0) {
+            $factor = if ($st.framed) { $r = & $frameRect; $r[3] / [double]$r[5] } else { 1.0 }
+            $zoom.Text = '{0:P0}' -f ($view.ClientSize.Height * $factor / [double]$st.native[1])
+        }
     }.GetNewClosure()
+    $frameMenu = New-Object Windows.Forms.MenuStrip
+    $frameMenu.Dock = 'None'; $frameMenu.AutoSize = $true
+    $frameMenu.Location = New-Object Drawing.Point([int](18 * $dpiScale), [int](72 * $dpiScale))
+    $frameMenu.BackColor = $dark; $frameMenu.ForeColor = [Drawing.Color]::White; $frameMenu.Font = $font
+    $frameMenu.Visible = $false
+    [void]$header.Controls.Add($frameMenu)
+    $syncFrameMenu = {
+        foreach ($item in @($mPhone, $mView, $mHelp)) {
+            if ($st.framed) { [void]$frameMenu.Items.Add($item) }
+            else { [void]$menu.Items.Add($item) }
+        }
+    }.GetNewClosure()
+    & $syncFrameMenu
+    if ($st.framed) { $f.MainMenuStrip = $frameMenu }
+    $menuButton.Add_Click({
+        $frameMenu.Visible = -not $frameMenu.Visible
+        $header.Height = [int](($(if ($frameMenu.Visible) { 104 } else { 72 })) * $dpiScale)
+    }.GetNewClosure())
+    foreach ($item in @($mPhone, $mView, $mHelp)) {
+        $item.Add_DropDownOpened({ [void][VPhone.Win]::SetWindowPos($this.DropDown.Handle, [IntPtr]::Zero, 0, 0, 0, 0, 0x13) }.GetNewClosure())
+    }
+
+    if ($info -and $info.Id -eq 'iPhone17,3') {
+        [void]$mView.DropDownItems.Add((New-Object Windows.Forms.ToolStripSeparator))
+        $frameMode = New-Object Windows.Forms.ToolStripMenuItem('iPhone 16 frame')
+        $classicMode = New-Object Windows.Forms.ToolStripMenuItem('Classic window')
+        $colors = New-Object Windows.Forms.ToolStripMenuItem('Frame color')
+        $refreshFrameMenu = {
+            $frameMode.Checked = $st.framed; $classicMode.Checked = -not $st.framed
+            foreach ($entry in $colors.DropDownItems) { $entry.Checked = ($entry.Tag -eq $st.color) }
+        }.GetNewClosure()
+        $frameMode.Add_Click({
+            if ($st.framed) { return }
+            $scale = $view.ClientSize.Height / [double]$st.native[1]
+            $st.framed = $true; & $showFrameChrome
+            if ($st.adopt) { $st.adopt.Interval = 100 }
+            & $setScale $scale; & $syncFrameMenu; $f.MainMenuStrip = $frameMenu
+            & $place; & $saveWindow; & $refreshFrameMenu
+        }.GetNewClosure())
+        $classicMode.Add_Click({
+            if (-not $st.framed) { return }
+            $r = & $frameRect; $scale = $view.ClientSize.Height * $r[3] / ([double]$r[5] * $st.native[1])
+            $st.framed = $false; $frame.Hide(); $frameMenu.Visible = $false; $header.Height = [int](72 * $dpiScale); & $showFrameChrome
+            if ($st.adopt) { $st.adopt.Interval = 1000 }
+            & $setScale $scale; & $syncFrameMenu; $f.MainMenuStrip = $menu
+            & $place; & $saveWindow; & $refreshFrameMenu
+        }.GetNewClosure())
+        foreach ($name in $frameNames) {
+            $entry = New-Object Windows.Forms.ToolStripMenuItem($name); $entry.Tag = $name
+            $entry.Add_Click({
+                $st.color = [string]$this.Tag
+                if ($st.framed) { & $place }
+                & $saveWindow; & $refreshFrameMenu
+            }.GetNewClosure())
+            [void]$colors.DropDownItems.Add($entry)
+        }
+        [void]$mView.DropDownItems.Add($frameMode)
+        [void]$mView.DropDownItems.Add($classicMode)
+        [void]$mView.DropDownItems.Add($colors)
+        & $refreshFrameMenu
+    }
     $controlTimer = New-Object Windows.Forms.Timer; $controlTimer.Interval = 30
     $controlTimer.Add_Tick({
         if (-not $st.control) { return }
@@ -1484,7 +1656,15 @@ public struct RECT { public int L, T, R, B; }
         $scale = [math]::Min($view.ClientSize.Width / [double]$st.native[0], $view.ClientSize.Height / [double]$st.native[1])
         $w = $st.native[0] * $scale; $h = $st.native[1] * $scale
         if ($w -le 0 -or $h -le 0) { return }
-        $x = $point.X - ($view.ClientSize.Width - $w) / 2; $y = $point.Y - ($view.ClientSize.Height - $h) / 2
+        if ($st.framed) {
+            $r = & $frameRect
+            $x = $point.X - $view.ClientSize.Width * $r[0] / $r[4]
+            $y = $point.Y - $view.ClientSize.Height * $r[1] / $r[5]
+            $w = $view.ClientSize.Width * $r[2] / $r[4]
+            $h = $view.ClientSize.Height * $r[3] / $r[5]
+        } else {
+            $x = $point.X - ($view.ClientSize.Width - $w) / 2; $y = $point.Y - ($view.ClientSize.Height - $h) / 2
+        }
         if ($x -ge 0 -and $x -lt $w -and $y -ge 0 -and $y -lt $h) {
             $state.Text = [string]::Format([Globalization.CultureInfo]::InvariantCulture, 'x {0:F1}  y {1:F1}', (100 * $x / $w), (100 * $y / $h))
         }
@@ -1496,6 +1676,8 @@ public struct RECT { public int L, T, R, B; }
     $launcher = Join-Path $PSScriptRoot 'vphone.ps1'
     $f.Add_FormClosed({
         $controlTimer.Stop(); $controlTimer.Dispose(); $positionTimer.Stop(); $positionTimer.Dispose()
+        if ($frame) { $frame.Dispose() }
+        foreach ($picture in $frameImages.Values) { $picture.Dispose() }
         if ($st.control) { $st.control.Dispose() }
         if ($st.switch) {
             # Not before the emulator is gone: the launcher refuses to start a second one.
@@ -1696,10 +1878,12 @@ public struct RECT { public int L, T, R, B; }
 
     # Take QEMU's window in as soon as it exists.
     $adopt = New-Object Windows.Forms.Timer
+    $st.adopt = $adopt
     $adopt.Interval = 100
     $adopt.Add_Tick({
         if ($st.phone -ne [IntPtr]::Zero) {
-            if (-not [VPhone.Win]::IsWindow($st.phone)) { $st.phone = [IntPtr]::Zero; $adopt.Interval = 100 }
+            if (-not [VPhone.Win]::IsWindow($st.phone)) { $st.phone = [IntPtr]::Zero; $st.regionSize = $null; if ($frame) { $frame.Hide() }; $adopt.Interval = 100 }
+            elseif ($st.framed -and -not $frameMenu.Visible -and $f.WindowState -ne 'Minimized' -and [VPhone.Win]::GetForegroundWindow() -eq $st.phone) { & $place }
             return
         }
         $q = if ($st.pid) { Get-Process -Id $st.pid -ErrorAction SilentlyContinue }
@@ -1724,7 +1908,7 @@ public struct RECT { public int L, T, R, B; }
         # 0x4074: as above, plus "the frame changed" and "show".
         [void][VPhone.Win]::SetWindowPos($h, [IntPtr]::Zero, $r.X, $r.Y, $r.Width, $r.Height, 0x4074)
         & $place
-        $adopt.Interval = 1000
+        $adopt.Interval = if ($st.framed) { 100 } else { 1000 }
     }.GetNewClosure())
     $adopt.Start()
     # A mistake in a menu action shows in the status bar instead of a crash dialog.
