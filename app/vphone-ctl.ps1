@@ -1195,7 +1195,8 @@ namespace VPhone {
         $menu.Visible = -not $st.framed
         if ($st.framed) { $bar.Parent = $footer; $bar.Dock = 'Fill'; & $applyFrameTheme }
         else {
-            $bar.Parent = $f; $bar.Dock = 'Bottom'; $bar.RenderMode = 'ManagerRenderMode'
+            # Clear the cached framed renderer so WinForms will reapply it on return.
+            $bar.Parent = $f; $bar.Dock = 'Bottom'; $bar.Renderer = $null
             $bar.BackColor = [Drawing.SystemColors]::Control; $bar.ForeColor = [Drawing.SystemColors]::ControlText
             $news.LinkColor = $defaultLinkColor; $news.ActiveLinkColor = $defaultActiveLinkColor; $news.VisitedLinkColor = $defaultVisitedLinkColor
         }
