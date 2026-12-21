@@ -13,36 +13,53 @@
 - The iPhone 16 picture is clipped under the bezel and Dynamic Island to prevent flashes when the window regains focus.
 - Resizing the iPhone 16 frame keeps the desktop covered while the picture window catches up.
 
+## 0.5.55 — 2026-12-20
+
 ### Added
 
-- The iPhone 16 window uses a floating OpenFrames device frame by default, with a rounded title
-  pill above and a status pill below. The menu button opens a drop-down with Phone, View and Help.
-  Six frame colors are selectable. View > Classic window restores the previous window. The selected
-  view and color are saved.
-  Checked with a booted iPhone 16 on 2026-12-20: the Home Screen drew inside the frame. The
-  compact title bar, the drop-down menu, and the frame fit after that menu change have not yet
-  been verified.
-- The iPhone 16 frame window can be resized by dragging its edges, as the classic window can.
-  Focusing it no longer raises the phone above the frame, which flashed square screen corners.
-  Checked on 2026-12-20 with a booted iPhone 16: dragging the right frame edge changed the
-  window from 498×1140 to 428×980 and the frame followed; a second drag enlarged it again.
-  Clicks on the screen still reached iOS. A 5-second recording of focusing and unfocusing the
-  Home Screen showed rounded corners throughout. Dragging the top edge of the title bar changed
-  the window from 476×1090 to 458×1048. Classic-window resize, rotation, and the other frame
-  colors were not rechecked.
+- An iPhone 16 opens in a device frame (pull request 60, from a contributor; issue 43). The
+  frame is the CC0 iPhone 16 artwork from [OpenFrames](https://github.com/ethylene-glycol/openframes),
+  shipped in `frames\iphone-16` with its licence and source. A rounded title bar above the phone
+  shows the iOS version and **iPhone 16** and holds a menu button with **Phone**, **View** and
+  **Help**; the status bar sits in a rounded bar below. Drag the title bar to move the window
+  and the frame's edges to resize it. **View > Frame color** offers Black, Red, Pink, Teal,
+  Ultramarine and White; **View > Classic window** goes back to the plain window and
+  **View > iPhone 16 frame** returns. The bars and menus follow the Windows light or dark
+  setting. Other models keep the plain window.
 
 ### Changed
 
-- The framed title bar, status bar and rounded hamburger menus follow the Windows app theme.
-- The iPhone 16 title bar centers the phone name and shows the iOS version on the left, on the
-  same line, with equal space above and below. The menu button no longer keeps a border after it
-  loses focus.
-  Checked on 2026-12-20 with a booted iPhone 16: the title bar showed iOS 27.0.1 on the left and
-  iPhone 16 in the center; the menu button opened Phone, View and Help; after a click on the
-  desktop the menu button had no border lines. Menu items were not clicked.
-- The "Version X is available" link sits in the center of the status bar.
-  Checked on 2026-12-20 with a booted iPhone 16: while the status bar said
-  "iOS is starting (about a minute)", the link sat between that text and the zoom value.
+- The window remembers its view, frame color and size in `%APPDATA%\vphone-windows\window.json`
+  and opens at the saved size the next time the same model starts in the same view. The
+  uninstaller removes the file.
+- **Fit to screen** and **Actual size** each set the 100% reference shown in the status bar;
+  **75%** and **50%** are fractions of the last one chosen.
+- The "Version X is available" link sits in the middle of the status bar.
+
+### Fixed
+
+- In the pull request as sent, the framed window grew about 5% every time the picture turned,
+  so a turn and back left it about 10% larger, and it grew once at start. It keeps its size now.
+- In the pull request as sent, a size saved by one model was used for another, and closing an
+  iPhone Duo saved the plain view as the iPhone 16's choice. The size is now kept per model and
+  view, and only an iPhone 16 changes its view choice.
+- The plain window places the emulator's picture without changing the stacking order again, as
+  in 0.5.54.
+
+### Checked
+
+- 2026-12-20, NVIDIA test PC (i9-14900F, RTX 4080 SUPER, 32 GB), iPhone 16 (iOS 27.0.1): the
+  framed window opened in Black; the picture sat in the frame's opening, clipped to its corners,
+  with the frame stacked directly above it. **Rotate right** and **Rotate left** four times in a
+  row: the window kept 748 × 1672 in portrait and 1516 × 904 in landscape. **Classic window** and
+  back, and **Frame color > Teal**, redrew the window. A drag on the frame's right edge (sent as
+  window messages) made the window smaller and the picture followed. **Game controls** loaded
+  `Drive` (4 bindings) and turned off. After a restart the saved size (598 × 1369) and color
+  (White) came back. An iPhone Duo (iOS 27.1) opened in the plain window with no black bars and
+  ignored the iPhone 16's saved size.
+- Idle CPU of the window in 60 s: 125 ms framed (0.5.54's plain window: 78 ms).
+- Not checked: taps and drags with a real mouse in the framed window (the contributor reports
+  that clicks reached iOS), several monitors with different scaling, and Intel or AMD graphics.
 
 ## 0.5.54 — 2026-12-20
 

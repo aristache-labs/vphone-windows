@@ -1019,7 +1019,10 @@ namespace VPhone {
         try {
             [void](New-Item -ItemType Directory -Force -Path (Split-Path $settingsFile -Parent))
             @{
-                view = $(if ($st.framed) { 'frame' } else { 'classic' })
+                # The view is the iPhone 16 choice; another model keeps whatever was chosen there.
+                view = $(if ($frame) { if ($st.framed) { 'frame' } else { 'classic' } } elseif ($choice -and $choice.view) { [string]$choice.view } else { 'frame' })
+                model = $(if ($info) { [string]$info.Id } else { '' })
+                framed = [bool]$st.framed
                 color = $st.color
                 width = $st.normalClientSize.Width
                 height = $st.normalClientSize.Height
@@ -1926,7 +1929,11 @@ namespace VPhone {
     $f.ClientSize = New-Object Drawing.Size([int]($st.native[0] * $start * $factorX), ([int]($st.native[1] * $start * $factorY) + (& $chrome)))
     $f.Location = New-Object Drawing.Point(($area.Left + [int](($area.Width - $f.Width) / 2)), ($area.Top + [int](($area.Height - $f.Height) / 2)))
     $savedWidth = 0; $savedHeight = 0
-    if ([int]::TryParse([string]$choice.width, [ref]$savedWidth) -and [int]::TryParse([string]$choice.height, [ref]$savedHeight) -and
+    # A saved size is only used for the same model in the same view; another shape would get black bars.
+    $sameShape = $choice -and $info -and [string]$choice.model -eq [string]$info.Id -and
+        [bool]$choice.framed -eq [bool]$st.framed
+    if ($choice -and -not $choice.model -and $st.framed -and $choice.view -eq 'frame') { $sameShape = $true }
+    if ($sameShape -and [int]::TryParse([string]$choice.width, [ref]$savedWidth) -and [int]::TryParse([string]$choice.height, [ref]$savedHeight) -and
         $savedWidth -ge $f.MinimumSize.Width -and $savedHeight -ge $f.MinimumSize.Height -and $savedWidth -gt 0 -and $savedHeight -gt (& $chrome)) {
         $maxWidth = $area.Width - ($f.Width - $f.ClientSize.Width)
         $maxHeight = $area.Height - ($f.Height - $f.ClientSize.Height)
@@ -1985,7 +1992,8 @@ namespace VPhone {
             } else {
                 if ($frameSync.Enabled) { $frameSync.Stop() }
                 $st.screenTarget = $null
-                [void][VPhone.Win]::SetWindowPos($st.phone, [IntPtr]::Zero, $bounds.X, $bounds.Y, $bounds.Width, $bounds.Height, 0x4010)
+                # 0x4014: no z-order change, no activation, and do not wait for the other process.
+                [void][VPhone.Win]::SetWindowPos($st.phone, [IntPtr]::Zero, $bounds.X, $bounds.Y, $bounds.Width, $bounds.Height, 0x4014)
                 if ($st.regionSize) { [void][VPhone.Win]::SetWindowRgn($st.phone, [IntPtr]::Zero, $true); $st.regionSize = $null }
             }
         }
@@ -2111,6 +2119,14 @@ namespace VPhone {
                 $w = [int]$Matches[1]; $h = [int]$Matches[2]
                 if ($w -gt 0 -and $h -gt 0) {
                     $scale = [math]::Min($view.ClientSize.Width / [double]$st.native[0], $view.ClientSize.Height / [double]$st.native[1])
+                    if ($st.framed) {
+                        # The view holds the frame too: measure the picture in the opening it had
+                        # before this turn ($st.rotation is already the new angle here).
+                        $o = @(1179, 2553, 1321, 2674)
+                        if ($st.native[0] -gt $st.native[1]) { $o = @(2553, 1179, 2674, 1321) }
+                        $scale = [math]::Min($view.ClientSize.Width * $o[0] / ($o[2] * [double]$st.native[0]),
+                            $view.ClientSize.Height * $o[1] / ($o[3] * [double]$st.native[1]))
+                    }
                     if ($request -and $request.resize) { $scale *= $request.resize }
                     $keepSize = $st.restoredWindowSize -and -not $st.shown -and -not ($request -and $request.resize)
                     $st.native = @($w, $h); $st.shown = $true

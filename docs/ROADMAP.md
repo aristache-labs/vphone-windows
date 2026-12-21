@@ -16,7 +16,7 @@ so stability and speed in use come first; making a phone gets fixes when reports
 Each milestone below is a version with a goal, a way to tell it is done, and a list of open
 tasks. Dates are not promised. Tick marks show what is done.
 
-## Where it stands (0.5.54, 2026-12-20)
+## Where it stands (0.5.55, 2026-12-20)
 
 What there is now, beside the numbers below (which are from 0.5.10 and were not measured again):
 
@@ -31,6 +31,8 @@ What there is now, beside the numbers below (which are from 0.5.10 and were not 
   system (90 packages), SSH (0.5.38) and root were checked on an iPhone 16 and an iPhone Duo;
   tweaks load after **Fix tweak signatures** (0.5.40). See the [Jailbreak](guide/jailbreak.md) page.
 - A restart from inside iOS brings the phone back (0.5.26).
+- An iPhone 16 opens in a device frame from the CC0 OpenFrames artwork, with six colours and the
+  plain window as **View > Classic window** (0.5.55, issue 43). Other models keep the plain window.
 - **View > Rotate** turns an iPad mini to real landscape (0.5.28): iOS is told that the device was
   turned. Pressed by hand on an iPad mini on 2026-12-11: the window and iPadOS turned together.
   An iPhone 16 and taps in the turned window are not checked yet.
@@ -70,8 +72,8 @@ have, when a reporter has tried it. 0.5.x only: 0.6.0 waits for the owner's word
 | 0.5.52 | Making a phone on more PCs (new WSL tools archive; released 2026-12-20) | The setup script stops at once, with the end of the log, when the SSH ramdisk's upload fails, instead of waiting 30 minutes (issue 56). Every restore in the creation takes `VPHONE_RESTORE_TIMEOUT_SCALE`, not only the gpu-driver step. Whatever the logs asked for in issues 56 and 58 show. An iPhone Duo with iOS 27.1, the device of both reports, made from nothing on the test PC with the new archive |
 | 0.5.53 | Flutter apps draw their colours (released 2026-12-20) | Block Drop's pieces and Grimoji's fire and rock tiles draw in colour instead of solid black, on NVIDIA. Both are Flutter apps, as is the app with purple blocks on an Intel Arc (issue 52), so this is likely one fault in how Flutter's Metal drawing is translated, not ETPad's. Same method as for ETPad: the shader-replacement and upload log first, then at most three days. If not fixed, what was found goes into [compatibility.md](compatibility.md) and the issue 52 reporter is asked to retry when it is |
 | 0.5.54 | Less CPU and memory in the window and tools (pull request 59; released 2026-12-20) | Merged with one fix: the window handles the emulator's replies again. The window used 78 ms of CPU in 60 s of idle, 625 ms with 0.5.53; a phone exported and imported byte-identical; smoke test PASS |
-| 0.5.55 | A games table | The free, unencrypted games already tried (Foxwick, Block Drop, Grimoji, ClassiCube, OpenTTDPad, ETPad with its free data, the LÖVE template) and others their authors publish, played ten to fifteen minutes each with touch: what works, frame rate, crashes, sound. No App Store copies |
-| 0.5.56 | The window looks like a device (issue 43) | A borderless window shaped like the phone, with the CC0 frames from [openframes](https://github.com/ethylene-glycol/openframes) for the iPhone 16 and the iPhone Duo, the side buttons as hit areas, and dragging and resizing as now. The current plain window stays as a menu choice. No Apple artwork |
+| 0.5.55 | The window looks like a device (issue 43; pull request 60; released 2026-12-20) | A contributor's pull request: an iPhone 16 opens in the CC0 [OpenFrames](https://github.com/ethylene-glycol/openframes) frame, six colours, the plain window as a menu choice, resizing from the frame's edges. Merged with two fixes: the window no longer grows when the picture turns, and the saved size is kept per model. The iPhone Duo's frame and the side buttons as hit areas are not done |
+| 0.5.56 | A games table | The free, unencrypted games already tried (Foxwick, Block Drop, Grimoji, ClassiCube, OpenTTDPad, ETPad with its free data, the LÖVE template) and others their authors publish, played ten to fifteen minutes each with touch: what works, frame rate, crashes, sound. No App Store copies |
 | Then | ETPad and Phira again | Only with a new lead: ETPad's textures are already black when the game hands them over (lost on the guest CPU), Phira's glyph cache keeps missing. See [compatibility.md](compatibility.md#etpad-and-phira-what-was-found) |
 | Then | Smaller things | A game controller tried with real hardware; one of the games closest to playable profiled |
 
@@ -188,7 +190,8 @@ speed and games.
 | 0.5.52 | A new WSL tools archive (released) | Making a phone stops at once when the SSH ramdisk upload fails (issue 56); every restore takes `VPHONE_RESTORE_TIMEOUT_SCALE` (issue 58). An iPhone Duo with iOS 27.1 made from nothing with it on the test PC and started. The failed upload itself was run only in the test script |
 | 0.5.53 | Flutter colours (released) | Block Drop's pieces and Grimoji's fire and rock tiles draw in colour: metal2vulkan bounded the buffer of Impeller's gradient stops to the one stop its shaders declare. Found in a day with the shader dump and replacement. On NVIDIA only; issue 52's Intel Arc not tried |
 | 0.5.54 | Less CPU and memory (released) | A contributor's pull request 59, merged with one fix to the window's control replies. Idle window CPU 78 ms in 60 s (625 ms before); export and import byte-identical. The transfer and maker windows and Game controls were not clicked through |
-| Next | See [Next versions](#next-versions-planned-2026-12-13) | A games table; a device-shaped window |
+| 0.5.55 | iPhone 16 device frame (released) | A contributor's pull request 60 (issue 43), merged with fixes for growth on rotation and the saved size. Rotation, colours, the classic window, an edge resize and Game controls checked on NVIDIA; real mouse taps in the frame not tried here |
+| Next | See [Next versions](#next-versions-planned-2026-12-13) | A games table |
 | Later | Apple TV | Experiments first; see below |
 
 On 2026-12-08, 0.5.7 was put before faster creation: most recent reports are about phones that
