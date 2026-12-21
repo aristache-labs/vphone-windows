@@ -1008,7 +1008,12 @@ namespace VPhone {
     $saveWindow = {
         try {
             [void](New-Item -ItemType Directory -Force -Path (Split-Path $settingsFile -Parent))
-            @{ view = $(if ($st.framed) { 'frame' } else { 'classic' }); color = $st.color } | ConvertTo-Json -Compress | Set-Content -LiteralPath $settingsFile -Encoding UTF8
+            @{
+                view = $(if ($st.framed) { 'frame' } else { 'classic' })
+                color = $st.color
+                width = $st.normalClientSize.Width
+                height = $st.normalClientSize.Height
+            } | ConvertTo-Json -Compress | Set-Content -LiteralPath $settingsFile -Encoding UTF8 -ErrorAction Stop
         } catch { $state.Text = 'Could not save window choice: ' + $_.Exception.Message }
     }.GetNewClosure()
 
@@ -1344,7 +1349,7 @@ namespace VPhone {
         return $i
     }.GetNewClosure()
     $K = [Windows.Forms.Keys]
-    $mPhone = New-Object Windows.Forms.ToolStripMenuItem; $mPhone.Text = '&Phone'
+    $mPhone = New-Object VPhone.FrameMenuCategory; $mPhone.Text = '&Phone'
     $game = New-Object Windows.Forms.ToolStripMenuItem('Game controls')
     $game.Enabled = ($Control -gt 0)
     $off = New-Object Windows.Forms.ToolStripMenuItem('Off'); $off.Checked = $true
@@ -1735,7 +1740,7 @@ namespace VPhone {
         if ($f.Right -gt $area.Right) { $f.Left = [math]::Max($area.Left, $area.Right - $f.Width) }
         $f.Left = [math]::Max($area.Left, $f.Left); $f.Top = [math]::Max($area.Top, $f.Top)
     }.GetNewClosure()
-    $mView = New-Object Windows.Forms.ToolStripMenuItem; $mView.Text = '&View'
+    $mView = New-Object VPhone.FrameMenuCategory; $mView.Text = '&View'
     foreach ($z in @(@('&Actual size', 1.0, ($K::Control -bor $K::D1)), @('&75%', 0.75, ($K::Control -bor $K::D2)),
                      @('&50%', 0.5, ($K::Control -bor $K::D3)), @('&Fit to screen', 0.0, ($K::Control -bor $K::D0)))) {
         $i = New-Object Windows.Forms.ToolStripMenuItem
@@ -1762,7 +1767,7 @@ namespace VPhone {
         }.GetNewClosure())
         [void]$mView.DropDownItems.Add($i)
     }
-    $mHelp = New-Object Windows.Forms.ToolStripMenuItem; $mHelp.Text = '&Help'
+    $mHelp = New-Object VPhone.FrameMenuCategory; $mHelp.Text = '&Help'
     $troubles = 'https://atomsprout.com/vphone-windows/docs/guide/troubleshooting#recovery-mode'
     foreach ($h in @(@('&Website', 'https://atomsprout.com/vphone-windows/'), @('&Discord', 'https://discord.gg/eGzEaP6TzR'),
                      @('&Telegram', 'https://t.me/atomsprout'), @('Follow on &X', 'https://x.com/everettjf'), @('The phone does not &start', $troubles), @('&Report a problem', 'https://github.com/atomsprout/vphone-windows/issues'))) {
@@ -1868,6 +1873,24 @@ namespace VPhone {
     if ($st.foldable) { $start *= $st.native[0] / [double]$st.native[1] }
     $f.ClientSize = New-Object Drawing.Size([int]($st.native[0] * $start * $factorX), ([int]($st.native[1] * $start * $factorY) + (& $chrome)))
     $f.Location = New-Object Drawing.Point(($area.Left + [int](($area.Width - $f.Width) / 2)), ($area.Top + [int](($area.Height - $f.Height) / 2)))
+    $savedWidth = 0; $savedHeight = 0
+    if ([int]::TryParse([string]$choice.width, [ref]$savedWidth) -and [int]::TryParse([string]$choice.height, [ref]$savedHeight) -and
+        $savedWidth -ge $f.MinimumSize.Width -and $savedHeight -ge $f.MinimumSize.Height -and $savedWidth -gt 0 -and $savedHeight -gt (& $chrome)) {
+        $maxWidth = $area.Width - ($f.Width - $f.ClientSize.Width)
+        $maxHeight = $area.Height - ($f.Height - $f.ClientSize.Height)
+        if ($savedWidth -le $maxWidth -and $savedHeight -le $maxHeight) {
+            $f.ClientSize = New-Object Drawing.Size($savedWidth, $savedHeight)
+        } else {
+            & $setScale 0
+        }
+        $f.Location = New-Object Drawing.Point(($area.Left + [int](($area.Width - $f.Width) / 2)), ($area.Top + [int](($area.Height - $f.Height) / 2)))
+        $st.restoredWindowSize = $true
+    }
+    $st.normalClientSize = $f.ClientSize
+    $f.Add_ClientSizeChanged({
+        if ($f.WindowState -eq 'Normal') { $st.normalClientSize = $f.ClientSize }
+    }.GetNewClosure())
+    $f.Add_FormClosed({ & $saveWindow }.GetNewClosure())
 
     # 0x4010: keep QEMU above the shell without activating it or waiting for it.
     $place = {
@@ -1903,7 +1926,7 @@ namespace VPhone {
     # Hidden MenuStrip keeps the framed window's shortcuts. The hamburger opens a drop-down instead.
     $frameMenu = New-Object Windows.Forms.MenuStrip
     $frameMenu.Visible = $false
-    $framePopup = New-Object Windows.Forms.ContextMenuStrip
+    $framePopup = New-Object VPhone.FramePopup
     $framePopup.ShowImageMargin = $false
     $framePopup.Font = $font
     $styleDropDown = {
@@ -1930,9 +1953,15 @@ namespace VPhone {
         if (-not $st.framed) { return }
         foreach ($item in @($mPhone, $mView, $mHelp)) { [void]$framePopup.Items.Add($item) }
         & $styleDropDown $framePopup
-        $framePopup.Show($menuButton, 0, ($menuButton.Height + [int](4 * $dpiScale)))
+        if ($st.order) { $st.order.MenuOpen = $true }
+        try { $framePopup.Show($menuButton, 0, ($menuButton.Height + [int](4 * $dpiScale))) }
+        finally { if ($st.order -and -not $framePopup.Visible) { $st.order.MenuOpen = $false } }
     }.GetNewClosure())
-    $restoreFrameMenu = [Action]({ if ($st.framed -and -not $framePopup.Visible) { & $syncFrameMenu } }.GetNewClosure())
+    $restoreFrameMenu = [Action]({
+        if ($framePopup.Visible) { return }
+        if ($st.framed) { & $syncFrameMenu }
+        if ($st.order) { $st.order.MenuOpen = $false }
+    }.GetNewClosure())
     $framePopup.Add_Closed({
         # ToolStrip is still unwinding the active submenu when Closed is raised.
         if ($f.IsHandleCreated -and -not $f.Disposing) { [void]$f.BeginInvoke($restoreFrameMenu) }
@@ -2015,8 +2044,10 @@ namespace VPhone {
                 if ($w -gt 0 -and $h -gt 0) {
                     $scale = [math]::Min($view.ClientSize.Width / [double]$st.native[0], $view.ClientSize.Height / [double]$st.native[1])
                     if ($request -and $request.resize) { $scale *= $request.resize }
+                    $keepSize = $st.restoredWindowSize -and -not $st.shown -and -not ($request -and $request.resize)
                     $st.native = @($w, $h); $st.shown = $true
-                    & $setScale $scale; & $place
+                    if (-not $keepSize) { & $setScale $scale }
+                    & $place
                 }
             } elseif ($request -and $request.kind -eq 'keymap') {
                 if ($line -eq 'keymap off') { $st.profile = $null; $st.editProfile = $null; $state.Text = 'Controls: Off' }

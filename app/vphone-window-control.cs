@@ -22,6 +22,30 @@ namespace VPhone {
         }
     }
 
+    public sealed class FramePopup : ContextMenuStrip {
+        protected override void WndProc(ref Message message) {
+            if (message.Msg == 0x0200) {
+                int point = unchecked((int)message.LParam.ToInt64());
+                var hit = GetItemAt((short)point, (short)(point >> 16)) as FrameMenuCategory;
+                if (hit != null) {
+                    // WinForms can change the selected row before the item's hover event runs.
+                    foreach (ToolStripItem item in Items) {
+                        var category = item as FrameMenuCategory;
+                        if (category != null && category != hit && category.DropDown.Visible) return;
+                    }
+                }
+            }
+            base.WndProc(ref message);
+        }
+    }
+
+    public sealed class FrameMenuCategory : ToolStripMenuItem {
+        protected override void OnMouseEnter(EventArgs e) {
+            // In the hamburger, crossing another row on the way to a submenu must not open it.
+            if (!(Owner is ContextMenuStrip)) base.OnMouseEnter(e);
+        }
+    }
+
     public sealed class FrameMenuRenderer : ToolStripSystemRenderer {
         public readonly Color Surface, Text, Muted, Hover, Border, Link;
         public readonly bool HighContrast;
@@ -267,6 +291,7 @@ namespace VPhone {
     // Keeps the frame above QEMU. Raising QEMU first, even for one frame, flashes square corners.
     public sealed class FrameOrder : IDisposable {
         public IntPtr Shell, Phone, Frame;
+        public bool MenuOpen;
         delegate void WinEventDelegate(IntPtr hook, uint type, IntPtr hwnd, int idObject, int idChild, uint thread, uint time);
         [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr module, WinEventDelegate callback, uint process, uint thread, uint flags);
         [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr hook);
@@ -284,7 +309,7 @@ namespace VPhone {
             if (hwnd == Phone || hwnd == Shell || hwnd == Frame) Restack();
         }
         public void Restack() {
-            if (Phone == IntPtr.Zero || Frame == IntPtr.Zero) return;
+            if (MenuOpen || Phone == IntPtr.Zero || Frame == IntPtr.Zero) return;
             if (GetWindow(Phone, 3) == Frame) return;
             uint flags = 0x001Bu;
             SetWindowPos(Frame, IntPtr.Zero, 0, 0, 0, 0, flags);

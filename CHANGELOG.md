@@ -5,6 +5,8 @@
 ### Fixed
 
 - The framed hamburger menu finishes closing its submenus before restoring the keyboard shortcuts.
+- Phone, View and Help open on click in the framed hamburger menu so the pointer can cross other rows without switching submenus.
+- The window restores its last normal size when reopened, limited to the available screen space.
 
 ### Added
 

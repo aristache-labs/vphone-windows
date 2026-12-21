@@ -3,6 +3,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type 'using System; namespace VPhone { public static class Win { public static bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags) { return true; } } }'
 $root = Split-Path $PSScriptRoot -Parent
+Add-Type -Path (Join-Path $root 'vphone-window-control.cs') -ReferencedAssemblies System.Windows.Forms, System.Drawing
 $source = [IO.File]::ReadAllText((Join-Path $root 'vphone-ctl.ps1'))
 $tokens = $null; $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseInput($source, [ref]$tokens, [ref]$errors)
