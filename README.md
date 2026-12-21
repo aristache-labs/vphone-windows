@@ -18,7 +18,7 @@ rendered by the host GPU.
   <sub>iPhone 16 (top) and iPhone Duo, folded and unfolded (bottom). <a href="https://atomsprout.com/vphone-windows/">More on the site</a>.</sub>
 </p>
 
-> **Status: 0.5.53 (2026-12-20), early proof of feasibility.** It boots and is usable on one machine. There is
+> **Status: 0.5.54 (2026-12-20), early proof of feasibility.** It boots and is usable on one machine. There is
 > an installer for the emulator, but you still make the phone image yourself. It is not fast and
 > has had only a few hours of testing. See [What works](#what-works) and
 > [Known limits](#known-limits) before expecting anything.
@@ -512,7 +512,10 @@ The plan, with what is realistic and the open tasks for each version, is in
 - **0.5.53, done:** Flutter apps draw their gradients in colour: Block Drop's pieces and Grimoji's
   fire and rock tiles were solid black. The graphics translator bounded the buffer of a gradient's
   colour stops to one stop. Checked on NVIDIA only.
-- **Next** (planned 2026-12-20; details in the roadmap): 0.5.54 a table of free games played ten to fifteen minutes each; 0.5.55 a
+- **0.5.54, done:** the window, the launcher, phone transfer and the tools use less CPU and
+  memory (a contributor's pull request). The window used 78 ms of CPU in a minute of idle on the
+  test PC, 625 ms before.
+- **Next** (planned 2026-12-20; details in the roadmap): 0.5.55 a table of free games played ten to fifteen minutes each; 0.5.56 a
   window shaped like the phone.
 
 Not planned: Apple ID sign-in, the App Store and iMessage. A virtual phone does not pass

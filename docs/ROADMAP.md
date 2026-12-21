@@ -16,7 +16,7 @@ so stability and speed in use come first; making a phone gets fixes when reports
 Each milestone below is a version with a goal, a way to tell it is done, and a list of open
 tasks. Dates are not promised. Tick marks show what is done.
 
-## Where it stands (0.5.53, 2026-12-20)
+## Where it stands (0.5.54, 2026-12-20)
 
 What there is now, beside the numbers below (which are from 0.5.10 and were not measured again):
 
@@ -69,8 +69,9 @@ have, when a reporter has tried it. 0.5.x only: 0.6.0 waits for the owner's word
 | 0.5.51 | Small things from the issues (released 2026-12-20) | `VPHONE_RESTORE_TIMEOUT_SCALE` set on Windows reaches the gpu-driver step (issue 58; in `main` since 2026-12-20). **Phone > Use this PC's location** sets the phone's location once from Windows' location service when clicked, and says so when Windows has location turned off or refuses it (issue 57); nothing is set without the click. Checked on the test PC with a maps app |
 | 0.5.52 | Making a phone on more PCs (new WSL tools archive; released 2026-12-20) | The setup script stops at once, with the end of the log, when the SSH ramdisk's upload fails, instead of waiting 30 minutes (issue 56). Every restore in the creation takes `VPHONE_RESTORE_TIMEOUT_SCALE`, not only the gpu-driver step. Whatever the logs asked for in issues 56 and 58 show. An iPhone Duo with iOS 27.1, the device of both reports, made from nothing on the test PC with the new archive |
 | 0.5.53 | Flutter apps draw their colours (released 2026-12-20) | Block Drop's pieces and Grimoji's fire and rock tiles draw in colour instead of solid black, on NVIDIA. Both are Flutter apps, as is the app with purple blocks on an Intel Arc (issue 52), so this is likely one fault in how Flutter's Metal drawing is translated, not ETPad's. Same method as for ETPad: the shader-replacement and upload log first, then at most three days. If not fixed, what was found goes into [compatibility.md](compatibility.md) and the issue 52 reporter is asked to retry when it is |
-| 0.5.54 | A games table | The free, unencrypted games already tried (Foxwick, Block Drop, Grimoji, ClassiCube, OpenTTDPad, ETPad with its free data, the LÖVE template) and others their authors publish, played ten to fifteen minutes each with touch: what works, frame rate, crashes, sound. No App Store copies |
-| 0.5.55 | The window looks like a device (issue 43) | A borderless window shaped like the phone, with the CC0 frames from [openframes](https://github.com/ethylene-glycol/openframes) for the iPhone 16 and the iPhone Duo, the side buttons as hit areas, and dragging and resizing as now. The current plain window stays as a menu choice. No Apple artwork |
+| 0.5.54 | Less CPU and memory in the window and tools (pull request 59; released 2026-12-20) | Merged with one fix: the window handles the emulator's replies again. The window used 78 ms of CPU in 60 s of idle, 625 ms with 0.5.53; a phone exported and imported byte-identical; smoke test PASS |
+| 0.5.55 | A games table | The free, unencrypted games already tried (Foxwick, Block Drop, Grimoji, ClassiCube, OpenTTDPad, ETPad with its free data, the LÖVE template) and others their authors publish, played ten to fifteen minutes each with touch: what works, frame rate, crashes, sound. No App Store copies |
+| 0.5.56 | The window looks like a device (issue 43) | A borderless window shaped like the phone, with the CC0 frames from [openframes](https://github.com/ethylene-glycol/openframes) for the iPhone 16 and the iPhone Duo, the side buttons as hit areas, and dragging and resizing as now. The current plain window stays as a menu choice. No Apple artwork |
 | Then | ETPad and Phira again | Only with a new lead: ETPad's textures are already black when the game hands them over (lost on the guest CPU), Phira's glyph cache keeps missing. See [compatibility.md](compatibility.md#etpad-and-phira-what-was-found) |
 | Then | Smaller things | A game controller tried with real hardware; one of the games closest to playable profiled |
 
@@ -186,6 +187,7 @@ speed and games.
 | 0.5.51 | Location from Windows; a longer restore wait (released) | **Phone > Use this PC's location** (issue 57); `VPHONE_RESTORE_TIMEOUT_SCALE` reaches the gpu-driver step (issue 58). The phone's position matched Windows'; the click and a denied Windows setting were not tried |
 | 0.5.52 | A new WSL tools archive (released) | Making a phone stops at once when the SSH ramdisk upload fails (issue 56); every restore takes `VPHONE_RESTORE_TIMEOUT_SCALE` (issue 58). An iPhone Duo with iOS 27.1 made from nothing with it on the test PC and started. The failed upload itself was run only in the test script |
 | 0.5.53 | Flutter colours (released) | Block Drop's pieces and Grimoji's fire and rock tiles draw in colour: metal2vulkan bounded the buffer of Impeller's gradient stops to the one stop its shaders declare. Found in a day with the shader dump and replacement. On NVIDIA only; issue 52's Intel Arc not tried |
+| 0.5.54 | Less CPU and memory (released) | A contributor's pull request 59, merged with one fix to the window's control replies. Idle window CPU 78 ms in 60 s (625 ms before); export and import byte-identical. The transfer and maker windows and Game controls were not clicked through |
 | Next | See [Next versions](#next-versions-planned-2026-12-13) | A games table; a device-shaped window |
 | Later | Apple TV | Experiments first; see below |
 

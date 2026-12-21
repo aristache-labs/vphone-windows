@@ -2038,11 +2038,14 @@ namespace VPhone {
     if ($st.control) {
         $notifier = New-Object VPhone.ControlNotifier(0x8001)
         $notifier.add_Notified({ if (-not $controlTimer.Enabled) { $controlTimer.Start() } }.GetNewClosure())
-        $f.Add_HandleCreated({
+        $attachNotifier = {
             $notifier.Attach($f.Handle)
             $st.control.SetNotify($f.Handle, 0x8001)
             if (-not $controlTimer.Enabled) { $controlTimer.Start() }
-        }.GetNewClosure())
+        }.GetNewClosure()
+        $f.Add_HandleCreated($attachNotifier)
+        # The window already has its handle here (CreateGraphics above made it), so attach now.
+        if ($f.IsHandleCreated) { & $attachNotifier }
         $f.Add_HandleDestroyed({
             $st.control.SetNotify([IntPtr]::Zero, 0)
             $notifier.Detach()

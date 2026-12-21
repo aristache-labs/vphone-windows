@@ -36,12 +36,39 @@
 - The "Version X is available" link sits in the center of the status bar.
   Checked on 2026-12-20 with a booted iPhone 16: while the status bar said
   "iOS is starting (about a minute)", the link sat between that text and the zoom value.
-- Reduced host CPU and memory overhead across the Windows launcher, window shell, phone transfer
-  engine, `vphoned.py` client, and Python tools under `tools/` without changing behavior or UI:
-  event-driven window control (`WM_APP+1` + `wake.WaitOne()`), single merged `Add-Type` in the
-  shell, native Win32 RAM/GPU queries in `VPhoneCores2` (avoiding `CimCmdlets`/WMI on launch),
-  streaming OpenGL ES kernelcache patching, slicing-by-8 / zero-block CRC32 for sparse phone
-  transfers, chunked IPC reads, and `mmap` / `bisect` optimizations in `tools/`.
+
+## 0.5.54 — 2026-12-20
+
+### Changed
+
+- The window, the launcher, the maker, phone transfer, `vphoned.py` and the tools under
+  `tools/` do the same work with less CPU and memory (pull request 59, from a contributor). The
+  window waits for replies from the emulator instead of checking for them every 30 ms, and asks
+  iOS less often when nothing has changed; the launcher reads the PC's memory and graphics cards
+  from Windows directly instead of through WMI; phone transfer checks a ZIP's checksums faster
+  and skips the empty parts of `Disk.img` in larger steps. Measured on the NVIDIA test PC
+  (i9-14900F, RTX 4080 SUPER, 32 GB) with an iPhone 16 (iOS 27.0.1), 2026-12-20: the window used
+  78 ms of CPU in 60 s while the phone sat idle, 625 ms with 0.5.53.
+
+### Fixed
+
+- In the pull request as sent, the window never handled the emulator's replies, so rotation and
+  Game controls would have said "Window controls are not connected". Fixed before the release.
+
+### Checked
+
+- 2026-12-20, NVIDIA test PC: a 64 GB iPhone 16 phone exported (429 s) and imported (136 s)
+  with the new transfer code; the import's checksum check passed and the imported files are
+  byte-identical to the originals. `tools/smoke.py` on the imported phone with Settings,
+  Safari, Notes and Maps: PASS; iOS answered after 89 s. **Phone > Turn on OpenGL ES...** writes
+  a kernel file byte-identical to 0.5.53's. The maker's step list gives the same results as
+  0.5.53's on three saved maker logs, and its PC check the same text. The memory and graphics
+  card read from Windows match WMI on this PC.
+- Not checked by hand: the transfer window, the maker window and **Game controls** were not
+  clicked through. The reply path Game controls use was checked with the rotate request the
+  window sends at start.
+- The installed 0.5.54, `tools/smoke.py` with Settings and Safari: PASS; iOS answered after 82 s.
+- The emulator is 0.5.53's, and the maker keeps 0.5.52's WSL tools archive.
 
 ## 0.5.53 — 2026-12-20
 
