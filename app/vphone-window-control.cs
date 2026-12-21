@@ -250,6 +250,45 @@ namespace VPhone {
             if (disposing && hitPicture != null) { hitPicture.Dispose(); hitPicture = null; }
             base.Dispose(disposing);
         }
+        [DllImport("user32.dll")] static extern int SetWindowRgn(IntPtr window, IntPtr region, bool redraw);
+
+        public bool ClipScreen(IntPtr window, Rectangle screen) {
+            if (hitPicture == null || screen.Width <= 0 || screen.Height <= 0 ||
+                !new Rectangle(Point.Empty, hitPicture.Size).Contains(screen)) return false;
+
+            // Clip the SDL window under opaque bezel pixels even if Windows raises SDL on focus.
+            using (var path = new System.Drawing.Drawing2D.GraphicsPath()) {
+                var data = hitPicture.LockBits(screen, ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
+                try {
+                    byte[] row = new byte[screen.Width * 4];
+                    for (int y = 0; y < screen.Height; y++) {
+                        Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), row, 0, row.Length);
+                        int left = 0;
+                        while (left < screen.Width) {
+                            while (left < screen.Width && row[4 * left + 3] == 255) left++;
+                            int right = left;
+                            while (right < screen.Width && row[4 * right + 3] != 255) right++;
+                            if (left < right) path.AddRectangle(new Rectangle(left, y, right - left, 1));
+                            left = right;
+                        }
+                    }
+                } finally { hitPicture.UnlockBits(data); }
+                if (path.PointCount == 0) return false;
+
+                int radius = Math.Max(4, (int)Math.Round(Math.Min(screen.Width, screen.Height) * 0.065));
+                using (var outline = RoundedPath(new Rectangle(Point.Empty, screen.Size), radius))
+                using (var region = new Region(path))
+                using (var graphics = CreateGraphics()) {
+                    region.Intersect(outline);
+                    IntPtr handle = region.GetHrgn(graphics);
+                    if (handle == IntPtr.Zero) return false;
+                    if (SetWindowRgn(window, handle, true) != 0) return true;
+                    DeleteObject(handle);
+                    return false;
+                }
+            }
+        }
+
         public void PaintFrame(Bitmap source, Rectangle bounds, int angle) {
             if (bounds.Width < 1 || bounds.Height < 1) return;
             if (paintedWidth == bounds.Width && paintedHeight == bounds.Height && paintedAngle == angle && paintedSource == source) {

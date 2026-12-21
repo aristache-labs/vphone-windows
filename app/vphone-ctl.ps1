@@ -1174,7 +1174,7 @@ namespace VPhone {
         $header.BackColor = $palette.Surface; $footer.BackColor = $palette.Surface
         $heading.ForeColor = $palette.Text; $subheading.ForeColor = $palette.Text
         $menuButton.BackColor = $palette.Surface; $menuButton.ForeColor = $palette.Text
-        $bar.Renderer = $palette; $bar.ForeColor = $palette.Text
+        $bar.Renderer = $palette; $bar.BackColor = $palette.Surface; $bar.ForeColor = $palette.Text
         $news.LinkColor = $palette.Link; $news.ActiveLinkColor = $palette.Link; $news.VisitedLinkColor = $palette.Link
     }.GetNewClosure()
     $menuButton.Add_MouseEnter({ $menuButton.BackColor = $st.palette.Hover; if ($st.palette.HighContrast) { $menuButton.ForeColor = [Drawing.SystemColors]::HighlightText } }.GetNewClosure())
@@ -1902,17 +1902,20 @@ namespace VPhone {
                 $y = $bounds.Y + [int][math]::Round($bounds.Height * $r[1] / $r[5])
                 $w = [int][math]::Round($bounds.Width * $r[2] / $r[4])
                 $h = [int][math]::Round($bounds.Height * $r[3] / $r[5])
-                # Keep QEMU below the frame: raising it first flashes square screen corners.
-                $under = if ($frame -and $frame.IsHandleCreated) { $frame.Handle } else { [IntPtr]::Zero }
-                [void][VPhone.Win]::SetWindowPos($st.phone, $under, $x, $y, $w, $h, 0x4010)
-                if ($st.regionSize -ne "$w,$h") {
-                    $corner = [int][math]::Max(8, [math]::Round([math]::Min($w, $h) * 0.13))
-                    $region = [VPhone.Win]::CreateRoundRectRgn(0, 0, $w + 1, $h + 1, $corner, $corner)
-                    [void][VPhone.Win]::SetWindowRgn($st.phone, $region, $true)
-                    $st.regionSize = "$w,$h"
-                }
                 if (-not $frameImages.ContainsKey($st.color)) { $frameImages[$st.color] = New-Object Drawing.Bitmap((Join-Path $frameDir "$($st.color).png")) }
                 $frame.PaintFrame($frameImages[$st.color], $bounds, $st.rotation)
+                [void][VPhone.Win]::SetWindowPos($st.phone, $frame.Handle, $x, $y, $w, $h, 0x4010)
+                $screen = New-Object Drawing.Rectangle(($x - $bounds.X), ($y - $bounds.Y), $w, $h)
+                $clip = "$screen,$($bounds.Size),$($st.rotation),$($st.color)"
+                if ($st.regionSize -ne $clip) {
+                    if ($frame.ClipScreen($st.phone, $screen)) { $st.regionSize = $clip }
+                    else {
+                        $corner = [int][math]::Max(8, [math]::Round([math]::Min($w, $h) * 0.13))
+                        $region = [VPhone.Win]::CreateRoundRectRgn(0, 0, $w + 1, $h + 1, $corner, $corner)
+                        [void][VPhone.Win]::SetWindowRgn($st.phone, $region, $true)
+                        $st.regionSize = $clip
+                    }
+                }
             } else {
                 [void][VPhone.Win]::SetWindowPos($st.phone, [IntPtr]::Zero, $bounds.X, $bounds.Y, $bounds.Width, $bounds.Height, 0x4010)
                 if ($st.regionSize) { [void][VPhone.Win]::SetWindowRgn($st.phone, [IntPtr]::Zero, $true); $st.regionSize = $null }
@@ -2314,10 +2317,9 @@ namespace VPhone {
         [void][VPhone.Win]::SetWindowLongPtr($h, -8, $f.Handle)
         $st.phone = $h
         if ($st.order) { $st.order.Phone = $h; if ($frame) { $st.order.Frame = $frame.Handle } }
-        $r = $view.RectangleToScreen($view.ClientRectangle)
-        # 0x4074: as above, plus "the frame changed" and "show".
-        [void][VPhone.Win]::SetWindowPos($h, [IntPtr]::Zero, $r.X, $r.Y, $r.Width, $r.Height, 0x4074)
         & $place
+        # Apply the style and show only after placing and clipping the picture.
+        [void][VPhone.Win]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, 0, 0, 0x4077)
         if ($st.control -and $st.syncControl -and -not $controlTimer.Enabled) { $controlTimer.Start() }
         $adopt.Interval = if ($st.framed) { 100 } else { 1000 }
     }.GetNewClosure())
