@@ -11,6 +11,7 @@
 - Fit to screen and Actual size set the zoom reference to 100%. The 75% and 50% presets resize relative to that reference.
 - Returning from Classic view restores the themed iPhone 16 status bar.
 - The iPhone 16 picture is clipped under the bezel and Dynamic Island to prevent flashes when the window regains focus.
+- Resizing the iPhone 16 frame keeps the desktop covered while the picture window catches up.
 
 ### Added
 

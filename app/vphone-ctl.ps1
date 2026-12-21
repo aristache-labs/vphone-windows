@@ -937,6 +937,12 @@ namespace VPhone {
         [DllImport("user32.dll", EntryPoint = "SendMessageW")] public static extern IntPtr SendMessage(IntPtr h, int m, IntPtr w, IntPtr l);
         [DllImport("user32.dll")] public static extern bool ReleaseCapture();
         [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
+        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+        public static bool WindowAt(IntPtr h, System.Drawing.Rectangle target) {
+            RECT r;
+            return GetWindowRect(h, out r) && r.L == target.Left && r.T == target.Top &&
+                r.R == target.Right && r.B == target.Bottom;
+        }
         [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int hh, bool repaint);
@@ -1083,6 +1089,10 @@ namespace VPhone {
     if ($version) { & $checkNow $false }
     $view = New-Object Windows.Forms.Panel
     $view.Dock = 'Fill'; $view.BackColor = [Drawing.Color]::Black
+    $screenBacking = New-Object Windows.Forms.Panel
+    $screenBacking.BackColor = [Drawing.Color]::Black
+    $screenBacking.Size = [Drawing.Size]::Empty
+    $view.Controls.Add($screenBacking)
     $st.palette = New-Object VPhone.FrameMenuRenderer([int](9 * $dpiScale))
     $header = New-Object Windows.Forms.Panel
     $header.Dock = 'Top'; $header.Height = [int](40 * $dpiScale)
@@ -1196,6 +1206,7 @@ namespace VPhone {
         $f.BackColor = if ($st.framed) { [Drawing.Color]::Fuchsia } else { [Drawing.Color]::Black }
         $f.TransparencyKey = if ($st.framed) { [Drawing.Color]::Fuchsia } else { [Drawing.Color]::Empty }
         $view.BackColor = $f.BackColor
+        $screenBacking.Visible = $st.framed
         $header.Visible = $st.framed; $topGap.Visible = $st.framed
         $footer.Visible = $st.framed; $bottomGap.Visible = $st.framed
         $menu.Visible = -not $st.framed
@@ -1923,31 +1934,51 @@ namespace VPhone {
     }.GetNewClosure())
     $f.Add_FormClosed({ & $saveWindow }.GetNewClosure())
 
+    $frameSync = New-Object Windows.Forms.Timer; $frameSync.Interval = 40
     # 0x4010: keep QEMU above the shell without activating it or waiting for it.
     $place = {
         if ($st.phone -ne [IntPtr]::Zero -and $f.WindowState -ne 'Minimized') {
             $bounds = $view.RectangleToScreen($view.ClientRectangle)
             if ($st.framed) {
                 $r = & $frameRect
-                $x = $bounds.X + [int][math]::Round($bounds.Width * $r[0] / $r[4])
-                $y = $bounds.Y + [int][math]::Round($bounds.Height * $r[1] / $r[5])
-                $w = [int][math]::Round($bounds.Width * $r[2] / $r[4])
-                $h = [int][math]::Round($bounds.Height * $r[3] / $r[5])
+                $left = [int][math]::Round($bounds.Width * $r[0] / $r[4])
+                $top = [int][math]::Round($bounds.Height * $r[1] / $r[5])
+                $w = [int][math]::Round($bounds.Width * ($r[0] + $r[2]) / $r[4]) - $left
+                $h = [int][math]::Round($bounds.Height * ($r[1] + $r[3]) / $r[5]) - $top
+                if ($w -le 0 -or $h -le 0) { return }
+                $screen = New-Object Drawing.Rectangle($left, $top, $w, $h)
+                $corner = [int][math]::Max(4, [math]::Round([math]::Min($w, $h) * 0.065))
+                if ($screenBacking.Bounds -ne $screen) {
+                    $screenBacking.Bounds = $screen
+                    [VPhone.PhoneFrame]::Round($screenBacking, $corner)
+                }
                 if (-not $frameImages.ContainsKey($st.color)) { $frameImages[$st.color] = New-Object Drawing.Bitmap((Join-Path $frameDir "$($st.color).png")) }
                 $frame.PaintFrame($frameImages[$st.color], $bounds, $st.rotation)
-                [void][VPhone.Win]::SetWindowPos($st.phone, $frame.Handle, $x, $y, $w, $h, 0x4010)
-                $screen = New-Object Drawing.Rectangle(($x - $bounds.X), ($y - $bounds.Y), $w, $h)
-                $clip = "$screen,$($bounds.Size),$($st.rotation),$($st.color)"
-                if ($st.regionSize -ne $clip) {
-                    if ($frame.ClipScreen($st.phone, $screen)) { $st.regionSize = $clip }
-                    else {
-                        $corner = [int][math]::Max(8, [math]::Round([math]::Min($w, $h) * 0.13))
-                        $region = [VPhone.Win]::CreateRoundRectRgn(0, 0, $w + 1, $h + 1, $corner, $corner)
-                        [void][VPhone.Win]::SetWindowRgn($st.phone, $region, $true)
+                $target = New-Object Drawing.Rectangle(($bounds.X + $left), ($bounds.Y + $top), $w, $h)
+                if (-not [VPhone.Win]::WindowAt($st.phone, $target)) {
+                    # The backing covers the opening while SDL applies the asynchronous resize.
+                    if ($st.screenTarget -ne $target) {
+                        $st.screenTarget = $target
+                        $st.frameSyncUntil = [DateTime]::UtcNow.AddSeconds(10)
+                        [void][VPhone.Win]::SetWindowPos($st.phone, $frame.Handle, $target.X, $target.Y, $w, $h, 0x4010)
+                        $frameSync.Start()
+                    }
+                } else {
+                    $st.screenTarget = $null
+                    $frameSync.Stop()
+                    $clip = "$screen,$($bounds.Size),$($st.rotation),$($st.color)"
+                    if ($st.regionSize -ne $clip) {
+                        # The region uses SDL's new client pixels once the window reaches its target.
+                        if (-not $frame.ClipScreen($st.phone, $screen)) {
+                            $region = [VPhone.Win]::CreateRoundRectRgn(0, 0, $w + 1, $h + 1, (2 * $corner), (2 * $corner))
+                            [void][VPhone.Win]::SetWindowRgn($st.phone, $region, $true)
+                        }
                         $st.regionSize = $clip
                     }
                 }
             } else {
+                if ($frameSync.Enabled) { $frameSync.Stop() }
+                $st.screenTarget = $null
                 [void][VPhone.Win]::SetWindowPos($st.phone, [IntPtr]::Zero, $bounds.X, $bounds.Y, $bounds.Width, $bounds.Height, 0x4010)
                 if ($st.regionSize) { [void][VPhone.Win]::SetWindowRgn($st.phone, [IntPtr]::Zero, $true); $st.regionSize = $null }
             }
@@ -2166,12 +2197,13 @@ namespace VPhone {
     $view.Add_Resize($place)
     $f.Add_Resize($place)
     $f.Add_Move($place)
-    # Edge drag can finish before the view has its new size, which leaves the frame hit map stale.
-    $frameSync = New-Object Windows.Forms.Timer
-    $frameSync.Interval = 30
-    $frameSync.Add_Tick({ $frameSync.Stop(); if ($st.framed) { & $place } }.GetNewClosure())
-    $f.Add_Resize({ $frameSync.Stop(); $frameSync.Start() }.GetNewClosure())
-    if ($frame) { $frame.add_EdgeResize({ $frameSync.Stop(); $frameSync.Start() }.GetNewClosure()) }
+    $frameSync.Add_Tick({
+        if (-not $st.framed -or -not $st.screenTarget -or $st.phone -eq [IntPtr]::Zero -or
+            $f.WindowState -eq 'Minimized' -or [DateTime]::UtcNow -ge $st.frameSyncUntil) { $frameSync.Stop(); return }
+        if ([VPhone.Win]::WindowAt($st.phone, $st.screenTarget)) { & $place }
+    }.GetNewClosure())
+    if ($frame) { $frame.add_EdgeResize($place) }
+    $f.Add_FormClosed({ $frameSync.Stop(); $frameSync.Dispose() }.GetNewClosure())
     # After a drag, bring the width back to the picture's shape so there are no black bars.
     $f.Add_ResizeEnd({
         if ($f.WindowState -ne 'Normal' -or $view.ClientSize.Height -le 0) { return }
@@ -2312,7 +2344,7 @@ namespace VPhone {
     $adopt.Interval = 100
     $adopt.Add_Tick({
         if ($st.phone -ne [IntPtr]::Zero) {
-            if (-not [VPhone.Win]::IsWindow($st.phone)) { $st.phone = [IntPtr]::Zero; $st.regionSize = $null; if ($frame) { $frame.Hide() }; $adopt.Interval = 100 }
+            if (-not [VPhone.Win]::IsWindow($st.phone)) { $st.phone = [IntPtr]::Zero; $st.regionSize = $null; $st.screenTarget = $null; $frameSync.Stop(); if ($frame) { $frame.Hide() }; $adopt.Interval = 100 }
             elseif ($st.framed -and $f.WindowState -ne 'Minimized' -and $st.order) {
                 $fg = [VPhone.Win]::GetForegroundWindow()
                 if ($fg -eq $st.phone -or $fg -eq $f.Handle -or ($frame -and $fg -eq $frame.Handle)) {
