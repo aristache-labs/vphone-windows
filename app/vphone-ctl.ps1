@@ -1948,12 +1948,8 @@ namespace VPhone {
                 if ($w -le 0 -or $h -le 0) { return }
                 $screen = New-Object Drawing.Rectangle($left, $top, $w, $h)
                 $corner = [int][math]::Max(4, [math]::Round([math]::Min($w, $h) * 0.065))
-                if ($screenBacking.Bounds -ne $screen) {
-                    $screenBacking.Bounds = $screen
-                    [VPhone.PhoneFrame]::Round($screenBacking, $corner)
-                }
                 if (-not $frameImages.ContainsKey($st.color)) { $frameImages[$st.color] = New-Object Drawing.Bitmap((Join-Path $frameDir "$($st.color).png")) }
-                $frame.PaintFrame($frameImages[$st.color], $bounds, $st.rotation)
+                $frame.PaintFrame($frameImages[$st.color], $bounds, $st.rotation, $screenBacking, $screen, $corner)
                 $target = New-Object Drawing.Rectangle(($bounds.X + $left), ($bounds.Y + $top), $w, $h)
                 if (-not [VPhone.Win]::WindowAt($st.phone, $target)) {
                     # The backing covers the opening while SDL applies the asynchronous resize.
