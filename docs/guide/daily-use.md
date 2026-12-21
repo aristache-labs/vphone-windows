@@ -123,7 +123,10 @@ mini goes to landscape. See [Rotation and pinch](game-controls.md#rotation-and-p
 
 Rotation turns the picture only; iOS is not told to turn. Use it for games that draw in landscape.
 
-The shell limits the size to the screen's working area. You can also drag the window edges; the picture scales with it. The window initially leaves part of the screen free. The status bar shows zoom along with startup state, action results and install progress.
+The shell limits the size to the current monitor's working area. **Fit to screen** and **Actual size**
+each set a 100% reference. Actual size uses the guest's pixel dimensions when they fit. **75%**
+and **50%** resize the picture relative to the last reference you selected. The status bar updates
+when you drag a window edge.
 
 ## Help menu
 

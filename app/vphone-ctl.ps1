@@ -932,6 +932,7 @@ function Show-VphoneShell([switch]$Wait) {
 namespace VPhone {
     public static class Win {
         [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+        [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string id);
         [DllImport("user32.dll", EntryPoint = "SendMessageW")] public static extern IntPtr SendMessage(IntPtr h, int m, IntPtr w, IntPtr l);
         [DllImport("user32.dll")] public static extern bool ReleaseCapture();
@@ -962,7 +963,10 @@ namespace VPhone {
 '@
         Add-Type -TypeDefinition ($controlSource + "`r`n" + $shellTypes) -ReferencedAssemblies System.Windows.Forms, System.Drawing
     }
-    [void][VPhone.Win]::SetProcessDPIAware()
+    # The SDL picture and its clip region use physical pixels on every monitor.
+    if ([VPhone.Win]::SetThreadDpiAwarenessContext([IntPtr](-4)) -eq [IntPtr]::Zero) {
+        [void][VPhone.Win]::SetProcessDPIAware()
+    }
     # Its own taskbar button and icon, not PowerShell's.
     [void][VPhone.Win]::SetCurrentProcessExplicitAppUserModelID('AtomSprout.vphone-windows')
     [Windows.Forms.Application]::EnableVisualStyles()
@@ -1013,12 +1017,14 @@ namespace VPhone {
                 color = $st.color
                 width = $st.normalClientSize.Width
                 height = $st.normalClientSize.Height
+                zoomMode = $st.zoomMode
             } | ConvertTo-Json -Compress | Set-Content -LiteralPath $settingsFile -Encoding UTF8 -ErrorAction Stop
         } catch { $state.Text = 'Could not save window choice: ' + $_.Exception.Message }
     }.GetNewClosure()
 
     $state.Spring = $true; $state.TextAlign = 'MiddleLeft'
     $zoom = New-Object Windows.Forms.ToolStripStatusLabel
+    $st.zoomMode = if ($choice.zoomMode -eq 'actual') { 'actual' } else { 'fit' }
     $newsPadL = New-Object Windows.Forms.ToolStripStatusLabel
     $newsPadR = New-Object Windows.Forms.ToolStripStatusLabel
     $newsPadL.Spring = $true; $newsPadR.Spring = $true
@@ -1723,19 +1729,37 @@ namespace VPhone {
             default { @(71, 61, 1179, 2553, 1321, 2674) }
         }
     }.GetNewClosure()
+    $pictureSize = {
+        if (-not $st.framed) { return $st.native }
+        $rect = & $frameRect
+        @(($st.native[0] * $rect[4] / [double]$rect[2]), ($st.native[1] * $rect[5] / [double]$rect[3]))
+    }.GetNewClosure()
+    $fitScale = {
+        param($area, $size)
+        [math]::Min(($area.Height - ($f.Height - $f.ClientSize.Height) - (& $chrome)) / $size[1],
+            ($area.Width - ($f.Width - $f.ClientSize.Width)) / $size[0])
+    }.GetNewClosure()
+    $zoomReference = {
+        $fit = & $fitScale ([Windows.Forms.Screen]::FromControl($f).WorkingArea) (& $pictureSize)
+        if ($st.zoomMode -eq 'actual') { [math]::Min(1.0, $fit) } else { $fit }
+    }.GetNewClosure()
+    $updateZoom = {
+        $size = & $pictureSize
+        $reference = & $zoomReference
+        if ($view.ClientSize.Height -gt 0 -and $reference -gt 0) {
+            $scale = [math]::Min($view.ClientSize.Width / $size[0], $view.ClientSize.Height / $size[1])
+            $zoom.Text = ([string][int][math]::Round(100 * $scale / $reference)) + '%'
+        }
+    }.GetNewClosure()
     $setScale = {
         param([double]$s)
         $area = [Windows.Forms.Screen]::FromControl($f).WorkingArea
         $wasVisible = $f.Visible
         $f.WindowState = 'Normal'
-        $windowBorder = $f.Height - $f.ClientSize.Height
-        $rect = & $frameRect
-        $factorX = if ($st.framed) { $rect[4] / [double]$rect[2] } else { 1.0 }
-        $factorY = if ($st.framed) { $rect[5] / [double]$rect[3] } else { 1.0 }
-        $most = [math]::Min(($area.Height - $windowBorder - (& $chrome)) / ([double]$st.native[1] * $factorY),
-            ($area.Width - ($f.Width - $f.ClientSize.Width)) / ([double]$st.native[0] * $factorX))
+        $size = & $pictureSize
+        $most = & $fitScale $area $size
         if ($s -le 0 -or $s -gt $most) { $s = $most }
-        $f.ClientSize = New-Object Drawing.Size([int][math]::Round($st.native[0] * $s * $factorX), ([int][math]::Round($st.native[1] * $s * $factorY) + (& $chrome)))
+        $f.ClientSize = New-Object Drawing.Size([int][math]::Round($size[0] * $s), ([int][math]::Round($size[1] * $s) + (& $chrome)))
         if ($wasVisible -and -not $f.Visible) { $f.Show() }
         if ($f.Bottom -gt $area.Bottom) { $f.Top = [math]::Max($area.Top, $area.Bottom - $f.Height) }
         if ($f.Right -gt $area.Right) { $f.Left = [math]::Max($area.Left, $area.Right - $f.Width) }
@@ -1746,7 +1770,13 @@ namespace VPhone {
                      @('&50%', 0.5, ($K::Control -bor $K::D3)), @('&Fit to screen', 0.0, ($K::Control -bor $K::D0)))) {
         $i = New-Object Windows.Forms.ToolStripMenuItem
         $i.Text = $z[0]; $i.Tag = $z[1]; $i.ShortcutKeys = $z[2]
-        $i.Add_Click({ & $setScale ([double]$this.Tag) }.GetNewClosure())
+        $i.Add_Click({
+            $fraction = [double]$this.Tag
+            if ($fraction -eq 0) { $st.zoomMode = 'fit'; $fraction = 1 }
+            elseif ($fraction -eq 1) { $st.zoomMode = 'actual' }
+            & $setScale ($fraction * (& $zoomReference))
+            & $updateZoom
+        }.GetNewClosure())
         [void]$mView.DropDownItems.Add($i)
     }
 
@@ -1922,10 +1952,7 @@ namespace VPhone {
                 if ($st.regionSize) { [void][VPhone.Win]::SetWindowRgn($st.phone, [IntPtr]::Zero, $true); $st.regionSize = $null }
             }
         }
-        if ($view.ClientSize.Height -gt 0) {
-            $factor = if ($st.framed) { $r = & $frameRect; $r[3] / [double]$r[5] } else { 1.0 }
-            $zoom.Text = '{0:P0}' -f ($view.ClientSize.Height * $factor / [double]$st.native[1])
-        }
+        & $updateZoom
     }.GetNewClosure()
     # Hidden MenuStrip keeps the framed window's shortcuts. The hamburger opens a drop-down instead.
     $frameMenu = New-Object Windows.Forms.MenuStrip

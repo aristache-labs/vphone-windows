@@ -7,6 +7,8 @@
 - The framed hamburger menu finishes closing its submenus before restoring the keyboard shortcuts.
 - Phone, View and Help open on click in the framed hamburger menu so the pointer can cross other rows without switching submenus.
 - The window restores its last normal size when reopened, limited to the available screen space.
+- The iPhone 16 bezel and picture stay aligned when moved between monitors with different scaling.
+- Fit to screen and Actual size set the zoom reference to 100%. The 75% and 50% presets resize relative to that reference.
 - Returning from Classic view restores the themed iPhone 16 status bar.
 - The iPhone 16 picture is clipped under the bezel and Dynamic Island to prevent flashes when the window regains focus.
 

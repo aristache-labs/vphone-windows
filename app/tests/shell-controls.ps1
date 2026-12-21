@@ -40,7 +40,7 @@ try {
     if ($st.profiles.Count -ne 2) { throw 'Examples not discovered' }
     $st.profiles[0].PerformClick()
     if ($st.requests.Count -ne 1 -or $st.control.Sent[0] -notlike 'keymap *') { throw 'Profile click closure failed' }
-    Invoke-Expression (Assignment 'chrome'); Invoke-Expression (Assignment 'frameRect'); Invoke-Expression (Assignment 'setScale'); Invoke-Expression (Assignment 'place')
+    Invoke-Expression (Assignment 'chrome'); Invoke-Expression (Assignment 'frameRect'); Invoke-Expression (Assignment 'pictureSize'); Invoke-Expression (Assignment 'fitScale'); Invoke-Expression (Assignment 'zoomReference'); Invoke-Expression (Assignment 'updateZoom'); Invoke-Expression (Assignment 'setScale'); Invoke-Expression (Assignment 'place')
     & $setScale 0.3; $f.PerformLayout()
     $scale = $view.ClientSize.Height / [double]$st.native[1]
     $tick = [scriptblock]::Create((Handler 'controlTimer' 'Add_Tick')).GetNewClosure()
@@ -71,5 +71,16 @@ try {
     if ($st.syncControl -or $st.requests.Count -ne 1) { throw 'Did not synchronise rotation after picture adoption' }
     $st.control.Replies.Enqueue('shown 860 1864'); & $tick
     if ($st.requests.Count -or $st.native[0] -ne 860) { throw 'Portrait return failed' }
+    foreach ($mode in 'fit', 'actual') {
+        $st.zoomMode = $mode
+        foreach ($fraction in 1.0, 0.75, 0.5) {
+            & $setScale ($fraction * (& $zoomReference))
+            $f.PerformLayout()
+            & $updateZoom
+            if ($zoom.Text -ne (([int](100 * $fraction)).ToString() + '%')) {
+                throw "Incorrect zoom for $mode at $fraction"
+            }
+        }
+    }
     'Hidden shell logic: profile closures, success/error/off/reload, startup sync, portrait/landscape scale, fit and zoom passed'
 } finally { $f.Dispose() }
