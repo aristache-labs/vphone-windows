@@ -1175,7 +1175,7 @@ namespace VPhone {
     $bottomGap = New-Object Windows.Forms.Panel; $bottomGap.Dock = 'Bottom'; $bottomGap.Height = [int](8 * $dpiScale)
     $footer = New-Object Windows.Forms.Panel; $footer.Dock = 'Bottom'; $footer.Height = [int](48 * $dpiScale)
     $footer.Padding = New-Object Windows.Forms.Padding([int](12 * $dpiScale), [int](6 * $dpiScale), [int](12 * $dpiScale), [int](6 * $dpiScale))
-    $footer.Add_Resize({ [VPhone.PhoneFrame]::Round($footer, [int](24 * $dpiScale)) }.GetNewClosure())
+    $footer.Add_Resize({ [VPhone.PhoneFrame]::Round($footer, [int][math]::Floor($footer.Height / 2)) }.GetNewClosure())
     $footerEdge = {
         param($sender, $e)
         [void](& $beginEdge $sender $e)
