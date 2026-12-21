@@ -648,7 +648,7 @@ if (-not $env:VPHONE_PIXEL_INTERLOCK) {
 if ($Safe) {
     $env:VPHONE_VK_WITHHOLD = 'DynamicRenderingLocalRead,ShaderMaximalReconvergence,ShaderQuadControl,KhrShaderMaximalReconvergence,KhrShaderQuadControl,AttachmentFeedbackLoopLayout,GraphicsPipelineLibrary'
     $env:VPHONE_PIXEL_INTERLOCK = '0'
-    $env:VPHONE_HOST_MEMORY = 'copy'
+    $env:VPHONE_HOST_MEMORY = 'auto'
     $env:REIMS_VGPU_WINDOW_TITLE = 'vphone-windows (safe mode)'
 }
 

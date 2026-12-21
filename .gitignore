@@ -2,6 +2,7 @@
 /target/
 /dist/
 __pycache__/
+graphify-out/
 
 # Keep vendored source visible to the parent repository.
 !/external/
