@@ -985,7 +985,7 @@ namespace VPhone {
     $frameImages = @{}
     $frame = $null
     if ($info -and $info.Id -eq 'iPhone17,3') { $frame = New-Object VPhone.PhoneFrame }
-    $f = New-Object Windows.Forms.Form
+    $f = New-Object VPhone.ShellForm
     if ($frame) { $frame.Owner = $f }
     $f.Text = $(if ($env:REIMS_VGPU_WINDOW_TITLE) { $env:REIMS_VGPU_WINDOW_TITLE } else { 'vphone-windows' }) + $(if ($info) { ': ' + $info.Title }); $f.AutoScaleMode = 'None'; $f.StartPosition = 'Manual'
     $f.BackColor = [Drawing.Color]::Black
@@ -1072,16 +1072,15 @@ namespace VPhone {
     if ($version) { & $checkNow $false }
     $view = New-Object Windows.Forms.Panel
     $view.Dock = 'Fill'; $view.BackColor = [Drawing.Color]::Black
-    $dark = [Drawing.Color]::FromArgb(30, 30, 30)
+    $st.palette = New-Object VPhone.FrameMenuRenderer([int](9 * $dpiScale))
     $header = New-Object Windows.Forms.Panel
-    $header.Dock = 'Top'; $header.Height = [int](40 * $dpiScale); $header.BackColor = $dark
+    $header.Dock = 'Top'; $header.Height = [int](40 * $dpiScale)
     $heading = New-Object Windows.Forms.Label
-    $heading.Text = 'iPhone 16'; $heading.ForeColor = [Drawing.Color]::White
+    $heading.Text = 'iPhone 16'
     $heading.Font = New-Object Drawing.Font('Segoe UI', [single](14 * $dpiScale), [Drawing.FontStyle]::Regular, [Drawing.GraphicsUnit]::Pixel)
     $heading.AutoSize = $true
     $subheading = New-Object Windows.Forms.Label
     $subheading.Text = $(if ($info -and $info.Ios) { 'iOS ' + $info.Ios } else { 'iPhone 16' })
-    $subheading.ForeColor = [Drawing.Color]::FromArgb(145, 145, 145)
     $subheading.Font = New-Object Drawing.Font('Segoe UI', [single](11 * $dpiScale), [Drawing.FontStyle]::Regular, [Drawing.GraphicsUnit]::Pixel)
     $subheading.AutoSize = $true
     # A Label, not a Button: a Button keeps a rectangular border after it loses focus, and the
@@ -1089,7 +1088,8 @@ namespace VPhone {
     $menuButton = New-Object Windows.Forms.Label
     $menuButton.Text = [char]0x2630; $menuButton.Font = New-Object Drawing.Font('Segoe UI', [single](16 * $dpiScale), [Drawing.FontStyle]::Regular, [Drawing.GraphicsUnit]::Pixel)
     $menuButton.TextAlign = 'MiddleCenter'
-    $menuButton.BackColor = [Drawing.Color]::FromArgb(44, 44, 44); $menuButton.ForeColor = [Drawing.Color]::White
+    $menuButton.AccessibleName = 'Menu'
+    $menuButton.AccessibleRole = 'PushButton'
     $menuButton.Size = New-Object Drawing.Size([int](28 * $dpiScale), [int](28 * $dpiScale))
     $menuButton.Anchor = 'Top,Right'
     $menuButton.Cursor = [Windows.Forms.Cursors]::Hand
@@ -1152,7 +1152,7 @@ namespace VPhone {
     & $layoutHeader
     $topGap = New-Object Windows.Forms.Panel; $topGap.Dock = 'Top'; $topGap.Height = [int](8 * $dpiScale)
     $bottomGap = New-Object Windows.Forms.Panel; $bottomGap.Dock = 'Bottom'; $bottomGap.Height = [int](8 * $dpiScale)
-    $footer = New-Object Windows.Forms.Panel; $footer.Dock = 'Bottom'; $footer.Height = [int](48 * $dpiScale); $footer.BackColor = $dark
+    $footer = New-Object Windows.Forms.Panel; $footer.Dock = 'Bottom'; $footer.Height = [int](48 * $dpiScale)
     $footer.Padding = New-Object Windows.Forms.Padding([int](12 * $dpiScale), [int](6 * $dpiScale), [int](12 * $dpiScale), [int](6 * $dpiScale))
     $footer.Add_Resize({ [VPhone.PhoneFrame]::Round($footer, [int](24 * $dpiScale)) }.GetNewClosure())
     $footerEdge = {
@@ -1163,6 +1163,22 @@ namespace VPhone {
         $ctl.Add_MouseDown($footerEdge); $ctl.Add_MouseMove($moveEdge); $ctl.Add_MouseUp($endEdge)
     }
     $f.Controls.Add($view); $f.Controls.Add($bottomGap); $f.Controls.Add($footer); $f.Controls.Add($topGap); $f.Controls.Add($header); $f.Controls.Add($bar); $f.Controls.Add($menu)
+    $applyFrameTheme = {
+        if (-not $st.framed) { return }
+        $palette = $st.palette
+        $header.BackColor = $palette.Surface; $footer.BackColor = $palette.Surface
+        $heading.ForeColor = $palette.Text; $subheading.ForeColor = $palette.Text
+        $menuButton.BackColor = $palette.Surface; $menuButton.ForeColor = $palette.Text
+        $bar.Renderer = $palette; $bar.ForeColor = $palette.Text
+        $news.LinkColor = $palette.Link; $news.ActiveLinkColor = $palette.Link; $news.VisitedLinkColor = $palette.Link
+    }.GetNewClosure()
+    $menuButton.Add_MouseEnter({ $menuButton.BackColor = $st.palette.Hover; if ($st.palette.HighContrast) { $menuButton.ForeColor = [Drawing.SystemColors]::HighlightText } }.GetNewClosure())
+    $menuButton.Add_MouseLeave({ $menuButton.BackColor = $st.palette.Surface; $menuButton.ForeColor = $st.palette.Text }.GetNewClosure())
+    $f.Add_ThemeChanged({
+        $st.palette = New-Object VPhone.FrameMenuRenderer([int](9 * $dpiScale))
+        & $applyFrameTheme
+    }.GetNewClosure())
+    $defaultLinkColor = $news.LinkColor; $defaultActiveLinkColor = $news.ActiveLinkColor; $defaultVisitedLinkColor = $news.VisitedLinkColor
     $showFrameChrome = {
         $f.SuspendLayout()
         $f.FormBorderStyle = if ($st.framed) { 'None' } else { 'Sizable' }
@@ -1172,8 +1188,12 @@ namespace VPhone {
         $header.Visible = $st.framed; $topGap.Visible = $st.framed
         $footer.Visible = $st.framed; $bottomGap.Visible = $st.framed
         $menu.Visible = -not $st.framed
-        if ($st.framed) { $bar.Parent = $footer; $bar.Dock = 'Fill'; $bar.BackColor = $dark; $bar.ForeColor = [Drawing.Color]::LightGray }
-        else { $bar.Parent = $f; $bar.Dock = 'Bottom'; $bar.BackColor = [Drawing.SystemColors]::Control; $bar.ForeColor = [Drawing.SystemColors]::ControlText }
+        if ($st.framed) { $bar.Parent = $footer; $bar.Dock = 'Fill'; & $applyFrameTheme }
+        else {
+            $bar.Parent = $f; $bar.Dock = 'Bottom'; $bar.RenderMode = 'ManagerRenderMode'
+            $bar.BackColor = [Drawing.SystemColors]::Control; $bar.ForeColor = [Drawing.SystemColors]::ControlText
+            $news.LinkColor = $defaultLinkColor; $news.ActiveLinkColor = $defaultActiveLinkColor; $news.VisitedLinkColor = $defaultVisitedLinkColor
+        }
         $f.ResumeLayout($true)
     }.GetNewClosure()
     & $showFrameChrome
@@ -1885,7 +1905,19 @@ namespace VPhone {
     $frameMenu.Visible = $false
     $framePopup = New-Object Windows.Forms.ContextMenuStrip
     $framePopup.ShowImageMargin = $false
-    $framePopup.BackColor = $dark; $framePopup.ForeColor = [Drawing.Color]::White; $framePopup.Font = $font
+    $framePopup.Font = $font
+    $styleDropDown = {
+        param($dropDown)
+        $dropDown.Renderer = $st.palette
+        $dropDown.Padding = New-Object Windows.Forms.Padding([int](5 * $dpiScale))
+    }.GetNewClosure()
+    $shapeDropDown = {
+        param($dropDown)
+        if ($st.framed -and -not $st.palette.HighContrast) { [VPhone.PhoneFrame]::Round($dropDown, $st.palette.Radius) }
+        elseif ($dropDown.Region) { $region = $dropDown.Region; $dropDown.Region = $null; $region.Dispose() }
+    }.GetNewClosure()
+    $framePopup.Add_Opened({ & $shapeDropDown $framePopup }.GetNewClosure())
+    $framePopup.Add_SizeChanged({ & $shapeDropDown $framePopup }.GetNewClosure())
     $syncFrameMenu = {
         foreach ($item in @($mPhone, $mView, $mHelp)) {
             if ($st.framed) { [void]$frameMenu.Items.Add($item) }
@@ -1897,14 +1929,14 @@ namespace VPhone {
     $menuButton.Add_Click({
         if (-not $st.framed) { return }
         foreach ($item in @($mPhone, $mView, $mHelp)) { [void]$framePopup.Items.Add($item) }
-        $framePopup.Show($menuButton, 0, $menuButton.Height)
+        & $styleDropDown $framePopup
+        $framePopup.Show($menuButton, 0, ($menuButton.Height + [int](4 * $dpiScale)))
     }.GetNewClosure())
+    $restoreFrameMenu = [Action]({ if ($st.framed -and -not $framePopup.Visible) { & $syncFrameMenu } }.GetNewClosure())
     $framePopup.Add_Closed({
-        if ($st.framed) { foreach ($item in @($mPhone, $mView, $mHelp)) { [void]$frameMenu.Items.Add($item) } }
+        # ToolStrip is still unwinding the active submenu when Closed is raised.
+        if ($f.IsHandleCreated -and -not $f.Disposing) { [void]$f.BeginInvoke($restoreFrameMenu) }
     }.GetNewClosure())
-    foreach ($item in @($mPhone, $mView, $mHelp)) {
-        $item.Add_DropDownOpened({ [void][VPhone.Win]::SetWindowPos($this.DropDown.Handle, [IntPtr]::Zero, 0, 0, 0, 0, 0x13) }.GetNewClosure())
-    }
 
     if ($info -and $info.Id -eq 'iPhone17,3') {
         [void]$mView.DropDownItems.Add((New-Object Windows.Forms.ToolStripSeparator))
@@ -1948,6 +1980,23 @@ namespace VPhone {
         [void]$mView.DropDownItems.Add($colors)
         & $refreshFrameMenu
     }
+    $branches = New-Object 'Collections.Generic.Queue[Windows.Forms.ToolStripMenuItem]'
+    foreach ($item in @($mPhone, $mView, $mHelp)) { $branches.Enqueue($item) }
+    while ($branches.Count) {
+        $item = $branches.Dequeue()
+        foreach ($child in $item.DropDownItems) {
+            if ($child -is [Windows.Forms.ToolStripMenuItem] -and $child.HasDropDownItems) { $branches.Enqueue($child) }
+        }
+        $dropDown = $item.DropDown
+        $defaultPadding = $dropDown.Padding
+        $item.Add_DropDownOpening({
+            if ($st.framed) { & $styleDropDown $dropDown }
+            else { $dropDown.RenderMode = 'ManagerRenderMode'; $dropDown.Padding = $defaultPadding }
+            & $shapeDropDown $dropDown
+        }.GetNewClosure())
+        $item.Add_DropDownOpened({ & $shapeDropDown $dropDown }.GetNewClosure())
+    }
+    $f.Add_FormClosed({ $framePopup.Dispose(); $frameMenu.Dispose() }.GetNewClosure())
     $controlTimer = New-Object Windows.Forms.Timer; $controlTimer.Interval = 15
     $controlTimer.Add_Tick({
         if (-not $st.control) { return }

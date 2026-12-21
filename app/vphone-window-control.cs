@@ -10,16 +10,100 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace VPhone {
+    public sealed class ShellForm : Form {
+        public event EventHandler ThemeChanged;
+
+        protected override void WndProc(ref Message message) {
+            base.WndProc(ref message);
+            if (message.Msg == 0x001A || message.Msg == 0x0015 || message.Msg == 0x031A) {
+                var changed = ThemeChanged;
+                if (changed != null) changed(this, EventArgs.Empty);
+            }
+        }
+    }
+
+    public sealed class FrameMenuRenderer : ToolStripSystemRenderer {
+        public readonly Color Surface, Text, Muted, Hover, Border, Link;
+        public readonly bool HighContrast;
+        public readonly int Radius;
+
+        public FrameMenuRenderer(int radius) {
+            Radius = radius;
+            HighContrast = SystemInformation.HighContrast;
+            bool dark = !HighContrast && object.Equals(Microsoft.Win32.Registry.GetValue(
+                @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                "AppsUseLightTheme", 1), 0);
+            Surface = HighContrast ? SystemColors.Menu : dark ? Color.FromArgb(32, 32, 32) : Color.FromArgb(249, 249, 249);
+            Text = HighContrast ? SystemColors.MenuText : dark ? Color.WhiteSmoke : Color.FromArgb(27, 27, 27);
+            Muted = HighContrast ? SystemColors.GrayText : dark ? Color.Silver : Color.FromArgb(88, 88, 88);
+            Hover = HighContrast ? SystemColors.Highlight : dark ? Color.FromArgb(57, 57, 57) : Color.FromArgb(230, 230, 230);
+            Border = HighContrast ? SystemColors.WindowText : dark ? Color.FromArgb(75, 75, 75) : Color.FromArgb(210, 210, 210);
+            Link = HighContrast ? SystemColors.HotTrack : dark ? Color.FromArgb(153, 207, 255) : Color.FromArgb(0, 83, 163);
+        }
+
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e) {
+            e.Graphics.Clear(Surface);
+        }
+
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e) {
+            if (!(e.ToolStrip is ToolStripDropDown)) return;
+            using (var pen = new Pen(Border))
+            using (var outline = PhoneFrame.RoundedPath(new Rectangle(0, 0, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1), HighContrast ? 0 : Radius))
+                e.Graphics.DrawPath(pen, outline);
+        }
+
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e) {
+            if (!e.Item.Selected && !e.Item.Pressed) return;
+            using (var brush = new SolidBrush(Hover))
+            using (var shape = PhoneFrame.RoundedPath(new Rectangle(1, 0, e.Item.Width - 2, e.Item.Height), HighContrast ? 0 : Radius / 2))
+                e.Graphics.FillPath(brush, shape);
+        }
+
+        private Color ItemText(ToolStripItem item) {
+            if (!item.Enabled) return Muted;
+            return HighContrast && (item.Selected || item.Pressed) ? SystemColors.HighlightText : Text;
+        }
+
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e) {
+            if (e.ToolStrip is ToolStripDropDown) e.TextColor = ItemText(e.Item);
+            base.OnRenderItemText(e);
+        }
+
+        protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e) {
+            e.ArrowColor = ItemText(e.Item);
+            base.OnRenderArrow(e);
+        }
+
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e) {
+            using (var pen = new Pen(Border))
+                e.Graphics.DrawLine(pen, Radius, e.Item.Height / 2, e.Item.Width - Radius, e.Item.Height / 2);
+        }
+
+        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e) {
+            TextRenderer.DrawText(e.Graphics, "\u2713", e.Item.Font, e.ImageRectangle, ItemText(e.Item),
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        }
+    }
+
     // A layered window keeps the bezel above QEMU's separate SDL window. Transparent pixels pass
     // clicks through to the screen; the opaque bezel edges resize the shell window.
     public sealed class PhoneFrame : Form {
+        internal static System.Drawing.Drawing2D.GraphicsPath RoundedPath(Rectangle bounds, int radius) {
+            var path = new System.Drawing.Drawing2D.GraphicsPath();
+            if (bounds.Width <= 0 || bounds.Height <= 0) return path;
+            int d = Math.Min(2 * radius, Math.Min(bounds.Width, bounds.Height));
+            if (d == 0) { path.AddRectangle(bounds); return path; }
+            path.AddArc(bounds.Left, bounds.Top, d, d, 180, 90);
+            path.AddArc(bounds.Right - d, bounds.Top, d, d, 270, 90);
+            path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 0, 90);
+            path.AddArc(bounds.Left, bounds.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
         public static void Round(Control control, int radius) {
             if (control.Width < 2 * radius || control.Height < 2 * radius) return;
-            using (var path = new System.Drawing.Drawing2D.GraphicsPath()) {
-                int d = 2 * radius, w = control.Width, h = control.Height;
-                path.AddArc(0, 0, d, d, 180, 90); path.AddArc(w - d, 0, d, d, 270, 90);
-                path.AddArc(w - d, h - d, d, d, 0, 90); path.AddArc(0, h - d, d, d, 90, 90);
-                path.CloseFigure();
+            using (var path = RoundedPath(new Rectangle(Point.Empty, control.Size), radius)) {
                 var previous = control.Region; control.Region = new Region(path);
                 if (previous != null) previous.Dispose();
             }

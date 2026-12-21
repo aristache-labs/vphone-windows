@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- The framed hamburger menu finishes closing its submenus before restoring the keyboard shortcuts.
+
 ### Added
 
 - The iPhone 16 window uses a floating OpenFrames device frame by default, with a rounded title
@@ -22,6 +26,7 @@
 
 ### Changed
 
+- The framed title bar, status bar and rounded hamburger menus follow the Windows app theme.
 - The iPhone 16 title bar centers the phone name and shows the iOS version on the left, on the
   same line, with equal space above and below. The menu button no longer keeps a border after it
   loses focus.
