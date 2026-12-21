@@ -289,19 +289,30 @@ namespace VPhone {
             }
         }
 
-        // The rounded SDL rectangle can end inside the resampled alpha transition.
-        // Sample straight edges away from the Island, including when rotated.
-        static Rectangle BackingBounds(Bitmap image, Rectangle screen) {
-            int x = screen.Left + screen.Width / 4, y = screen.Top + screen.Height / 4;
-            int l = screen.Left, t = screen.Top, r = screen.Right, b = screen.Bottom;
-            while (l > 0 && image.GetPixel(l - 1, y).A != 255) l--;
-            while (t > 0 && image.GetPixel(x, t - 1).A != 255) t--;
-            while (r < image.Width && image.GetPixel(r, y).A != 255) r++;
-            while (b < image.Height && image.GetPixel(x, b).A != 255) b++;
-            return Rectangle.FromLTRB(l, t, r, b);
+        static void SetBacking(Control backing, Bitmap image) {
+            // Cover the opening between opaque bezel pixels on every row, including resampled edges.
+            using (var path = new System.Drawing.Drawing2D.GraphicsPath()) {
+                var bounds = new Rectangle(Point.Empty, image.Size);
+                var data = image.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
+                try {
+                    var row = new byte[image.Width * 4];
+                    for (int y = 0; y < image.Height; y++) {
+                        Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), row, 0, row.Length);
+                        int left = 0, right = image.Width - 1;
+                        while (left < right && row[left * 4 + 3] != 255) left++;
+                        while (right > left && row[right * 4 + 3] != 255) right--;
+                        if (right > left) path.AddRectangle(new Rectangle(left, y, right - left + 1, 1));
+                    }
+                } finally { image.UnlockBits(data); }
+                var previous = backing.Region;
+                backing.Bounds = bounds;
+                backing.Region = new Region(path);
+                if (previous != null) previous.Dispose();
+                backing.Refresh();
+            }
         }
 
-        public void PaintFrame(Bitmap source, Rectangle bounds, int angle, Control backing, Rectangle screenRect, int corner) {
+        public void PaintFrame(Bitmap source, Rectangle bounds, int angle, Control backing) {
             if (bounds.Width < 1 || bounds.Height < 1) return;
             if (paintedWidth == bounds.Width && paintedHeight == bounds.Height && paintedAngle == angle && paintedSource == source) {
                 if (!Visible) Show();
@@ -323,12 +334,7 @@ namespace VPhone {
                     int h = angle % 180 == 0 ? bounds.Height : bounds.Width;
                     g.DrawImage(source, new Rectangle(0, 0, w, h));
                 }
-                Rectangle cover = BackingBounds(picture, screenRect);
-                if (backing.Bounds != cover) {
-                    backing.Bounds = cover;
-                    Round(backing, corner);
-                    backing.Refresh();
-                }
+                SetBacking(backing, picture);
                 IntPtr screen = GetDC(IntPtr.Zero), memory = CreateCompatibleDC(screen), bitmap = picture.GetHbitmap(Color.FromArgb(0)), old = SelectObject(memory, bitmap);
                 try {
                     var position = new POINT(bounds.X, bounds.Y); var size = new SIZE(bounds.Width, bounds.Height); var origin = new POINT(0, 0);
