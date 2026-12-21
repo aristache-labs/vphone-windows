@@ -1770,7 +1770,17 @@ namespace VPhone {
         $size = & $pictureSize
         $most = & $fitScale $area $size
         if ($s -le 0 -or $s -gt $most) { $s = $most }
-        $f.ClientSize = New-Object Drawing.Size([int][math]::Round($size[0] * $s), ([int][math]::Round($size[1] * $s) + (& $chrome)))
+        $client = New-Object Drawing.Size([int][math]::Round($size[0] * $s), ([int][math]::Round($size[1] * $s) + (& $chrome)))
+        if ($st.framed -and $wasVisible) {
+            # Move and grow the borderless shell together so the footer stays on screen.
+            $x = [math]::Max($area.Left, [math]::Min($f.Left, $area.Right - $client.Width))
+            $y = [math]::Max($area.Top, [math]::Min($f.Top, $area.Bottom - $client.Height))
+            $f.SetBounds($x, $y, $client.Width, $client.Height)
+            $f.Invalidate($footer.Bounds, $true)
+            $f.Update()
+            return
+        }
+        $f.ClientSize = $client
         if ($wasVisible -and -not $f.Visible) { $f.Show() }
         if ($f.Bottom -gt $area.Bottom) { $f.Top = [math]::Max($area.Top, $area.Bottom - $f.Height) }
         if ($f.Right -gt $area.Right) { $f.Left = [math]::Max($area.Left, $area.Right - $f.Width) }
